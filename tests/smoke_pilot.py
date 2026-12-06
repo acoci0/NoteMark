@@ -178,7 +178,13 @@ def run():
             date_range=api(request_path,dict(dated,lessonDateFrom='2026-10-05',lessonDateTo='2026-10-09'),buyer)
             assert single['lessonDateFrom']=='2026-10-05' and single['lessonDateTo'] is None
             assert date_range['lessonDateTo']=='2026-10-09' and '05.10.2026' in date_range['topic'] and '09.10.2026' in date_range['topic']
-            assert api(request_path+'/'+date_range['id'],token=buyer)==date_range
+            stored_range=api(request_path+'/'+date_range['id'],token=buyer)
+            for key in ('id','courseName','topic','lessonDateFrom','lessonDateTo','contentType','lifecycleStatus'):
+                assert stored_range[key]==date_range[key], key
+            # The create response uses .NET ticks, while Postgres stores microseconds.
+            created=datetime.datetime.fromisoformat(date_range['createdAt'])
+            stored=datetime.datetime.fromisoformat(stored_range['createdAt'])
+            assert abs((created-stored).total_seconds()) < 0.001
             board=api(request_path+'/marketplace',token=seller)
             assert {single['id'],date_range['id']}.issubset({r['id'] for r in board})
             assert next(r for r in board if r['id']==date_range['id'])['topic']==date_range['topic']
