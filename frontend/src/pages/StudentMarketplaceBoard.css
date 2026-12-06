@@ -1,0 +1,104 @@
+.student-app-shell .marketplace-board-header { margin-bottom: 1rem; }
+.marketplace-board-header > h1 { margin: .4rem 0 0; }
+.marketplace-board-header > p { margin-block: .4rem 1.15rem; }
+.marketplace-board-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  padding: .65rem .85rem;
+  border: 1px solid var(--student-border);
+  border-radius: .85rem;
+  color: var(--student-text);
+  background: var(--student-surface);
+}
+.marketplace-board-toolbar__label {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  font-size: .84rem;
+  font-weight: 750;
+  color: var(--student-muted);
+}
+.marketplace-board-toolbar .request-priority-filter {
+  flex: 1 1 auto;
+  margin: 0;
+  gap: .25rem;
+}
+.marketplace-board-toolbar .request-priority-filter button {
+  border-radius: .55rem;
+  border-color: transparent;
+  background: transparent;
+  font-size: .85rem;
+  padding: .36rem .62rem;
+}
+.marketplace-board-toolbar .request-priority-filter button:hover {
+  background: rgba(var(--student-accent-rgb), .09);
+}
+.marketplace-board-toolbar .request-priority-filter button[aria-pressed="true"] {
+  background: rgba(var(--student-accent-rgb), .16);
+  border-color: rgba(var(--student-accent-rgb), .44);
+  color: var(--student-text);
+}
+.marketplace-board-toolbar__count {
+  font-size: .8rem;
+  color: var(--student-muted);
+  white-space: nowrap;
+  margin-inline-start: auto;
+}
+.marketplace-listing__header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: .75rem;
+}
+.marketplace-listing__title h2 { color: var(--student-text); margin: 0; font-size: clamp(1.07rem, 2vw, 1.35rem); overflow-wrap: anywhere; }
+.marketplace-listing__title p { color: var(--student-muted); margin: .18rem 0 0; overflow-wrap: anywhere; }
+.marketplace-listing__header > .request-priority-badge { margin-block-start: .11rem; }
+.marketplace-listing__details { display: grid; gap: .5rem; margin-block: .75rem; }
+.marketplace-listing__academic { color: var(--student-muted); font-size: .83rem; overflow-wrap: anywhere; }
+.marketplace-listing__requirements, .marketplace-listing__deadline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem .65rem;
+  font-size: .79rem;
+}
+.marketplace-listing__pill {
+  padding: .26rem .5rem;
+  border: 1px solid rgba(var(--student-accent-rgb), .25);
+  background: rgba(var(--student-accent-rgb), .09);
+  border-radius: .45rem;
+  color: var(--student-text);
+}
+.marketplace-listing__deadline { color: var(--student-muted); gap: .3rem; }
+.marketplace-listing__note {
+  color: var(--student-muted);
+  border-inline-start: 2px solid rgba(var(--student-accent-rgb), .35);
+  padding: .2rem .55rem;
+  margin: .7rem 0 0;
+  font-size: .84rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.marketplace-listing__note strong { color: var(--student-text); margin-inline-end: .3rem; }
+.marketplace-listing__footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--student-border);
+  padding-top: .72rem;
+  margin-top: .8rem;
+  gap: .55rem 1rem;
+}
+.marketplace-listing__price { display: grid; gap: .08rem; }
+.marketplace-listing__price span { color: var(--student-muted); font-size: .77rem; }
+.marketplace-listing__price strong { color: var(--student-text); font-size: 1.06rem; }
+.marketplace-listing__submitted { display: inline-flex; align-items: center; gap: .35rem; color: var(--student-text); font-size: .82rem; }
+@media (max-width: 430px) {
+  .marketplace-board-toolbar { gap: .45rem; }
+  .marketplace-board-toolbar .request-priority-filter { flex: 1 0 100%; order: 3; }
+  .marketplace-listing__header { column-gap: .48rem; }
+  .marketplace-listing__header .marketplace-card__icon { width: 34px; height: 34px; }
+}

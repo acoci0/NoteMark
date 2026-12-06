@@ -32,7 +32,16 @@
 .lesson-range__chevron { margin-inline-start: auto; }
 .lesson-range__trigger[aria-expanded="true"] .lesson-range__chevron { transform: rotate(180deg); }
 .lesson-range__calendar {
+  position: fixed;
+  inset: auto;
+  z-index: 20;
+  box-sizing: border-box;
+  margin: 0;
   min-inline-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--student-text);
+  color-scheme: inherit;
   border: 1px solid rgba(var(--student-accent-rgb), .26);
   border-radius: .8rem;
   background: var(--student-surface);
