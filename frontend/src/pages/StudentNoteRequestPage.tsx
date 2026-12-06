@@ -21,6 +21,7 @@ import {
 
 import studentApi from "../api/studentClient";
 import { REQUEST_PRIORITY_OPTIONS, NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
+import LessonDateRangePicker from "../components/LessonDateRangePicker";
 
 import type {
   NoteRequestContentType,
@@ -95,8 +96,10 @@ export default function StudentNoteRequestPage() {
 
   const [scope, setScope] = useState<"topic" | "date">("topic");
   const [dateMode, setDateMode] = useState<"single" | "range">("single");
-  const [lessonDateFrom, setLessonDateFrom] = useState("");
-  const [lessonDateTo, setLessonDateTo] = useState("");
+  const [singleDate, setSingleDate] = useState("");
+  const [lessonRange, setLessonRange] = useState<{ from: string; to: string } | null>(null);
+  const lessonDateFrom = dateMode === "single" ? singleDate : lessonRange?.from ?? "";
+  const lessonDateTo = dateMode === "range" ? lessonRange?.to ?? "" : "";
 
   const [
     contentType,
@@ -304,12 +307,12 @@ export default function StudentNoteRequestPage() {
     }
 
     if (scope === "date" && (!lessonDateFrom || (dateMode === "range" && !lessonDateTo))) {
-      setError(dateMode === "range" ? "Başlangıç ve bitiş tarihlerini seçin." : "Ders tarihini seçin.");
+      setError(dateMode === "range" ? "Takvimden iki farklı gün seçin." : "Ders tarihini seçin.");
       return;
     }
 
     if (scope === "date" && dateMode === "range" && lessonDateTo <= lessonDateFrom) {
-      setError("Bitiş tarihi başlangıçtan sonra olmalıdır. Aynı gün için Tek gün seçin.");
+      setError("İkinci gün ilk günden sonra olmalı. Aynı gün için Tek gün seçin.");
       return;
     }
 
@@ -665,16 +668,15 @@ export default function StudentNoteRequestPage() {
                       <option value="range">Tarih aralığı</option>
                     </select>
                   </label>
-                  <label className="note-request-field">
-                    <span>{dateMode === "single" ? "Ders tarihi" : "Başlangıç tarihi"}</span>
-                    <input type="date" value={lessonDateFrom} onChange={(event) => setLessonDateFrom(event.target.value)} required />
-                  </label>
-                  {dateMode === "range" && <label className="note-request-field">
-                    <span>Bitiş tarihi</span>
-                    <input type="date" value={lessonDateTo} min={lessonDateFrom || undefined}
-                      onChange={(event) => setLessonDateTo(event.target.value)} required aria-describedby="note-request-date-help" />
-                    <small id="note-request-date-help">Başlangıç ve bitiş dahil aralıktaki tüm ders notları istenir.</small>
-                  </label>}
+                  {dateMode === "single" ? (
+                    <label className="note-request-field">
+                      <span>Ders tarihi</span>
+                      <input type="date" value={singleDate}
+                        onChange={(event) => setSingleDate(event.target.value)} required />
+                    </label>
+                  ) : (
+                    <LessonDateRangePicker value={lessonRange} onChange={setLessonRange} />
+                  )}
                 </>
               )}
             </>

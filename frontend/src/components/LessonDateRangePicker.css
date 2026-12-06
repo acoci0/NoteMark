@@ -1,0 +1,89 @@
+.lesson-range {
+  inline-size: min(100%, 20rem);
+  min-inline-size: 0;
+  display: grid;
+  gap: .5rem;
+  justify-self: start;
+  color: var(--student-text);
+}
+.lesson-range button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.lesson-range button:focus-visible {
+  outline: 2px solid var(--student-accent);
+  outline-offset: 2px;
+}
+.lesson-range .lesson-range__trigger {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-block-size: 2.5rem;
+  padding: .48rem .7rem;
+  border: 1px solid rgba(var(--student-accent-rgb), .38);
+  border-radius: .65rem;
+  background: var(--student-surface-soft);
+  font-weight: 650;
+  font-size: .86rem;
+  text-align: left;
+}
+.lesson-range__trigger svg { flex: none; color: var(--student-accent-strong); }
+.lesson-range__chevron { margin-inline-start: auto; }
+.lesson-range__trigger[aria-expanded="true"] .lesson-range__chevron { transform: rotate(180deg); }
+.lesson-range__calendar {
+  min-inline-size: 0;
+  border: 1px solid rgba(var(--student-accent-rgb), .26);
+  border-radius: .8rem;
+  background: var(--student-surface);
+  box-shadow: 0 .55rem 1.45rem rgb(0 0 0 / .13);
+  padding: .6rem;
+}
+.lesson-range__month, .lesson-range__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .25rem;
+}
+.lesson-range__month { padding-block-end: .4rem; }
+.lesson-range__month strong { font-size: .86rem; }
+.lesson-range__month button, .lesson-range__grid button, .lesson-range__footer button {
+  display: grid;
+  place-items: center;
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: .4rem;
+  background: transparent;
+  min-inline-size: 0;
+  padding: 0;
+}
+.lesson-range__month button { inline-size: 2rem; min-block-size: 2rem; }
+.lesson-range__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: .12rem;
+  text-align: center;
+}
+.lesson-range__grid abbr {
+  font-size: .68rem;
+  text-decoration: none;
+  color: var(--student-muted);
+  padding-block: .25rem;
+}
+.lesson-range__grid button { min-block-size: 2.05rem; font-size: .82rem; }
+.lesson-range__calendar button:hover:not([aria-disabled="true"]) { background: rgba(var(--student-accent-rgb), .15); }
+.lesson-range__grid button[aria-current="date"] { text-decoration: underline; text-underline-offset: .24rem; }
+.lesson-range__grid button[data-range="inside"] { background: rgba(var(--student-accent-rgb), .12); }
+.lesson-range__grid button[data-range="edge"] {
+  background: rgba(var(--student-accent-rgb), .24);
+  border-color: var(--student-accent);
+  font-weight: 750;
+}
+.lesson-range__grid button[aria-disabled="true"]:not([data-range="edge"]) { opacity: .42; cursor: default; }
+.lesson-range__footer {
+  min-block-size: 1.7rem;
+  padding-block-start: .35rem;
+  color: var(--student-muted);
+  font-size: .71rem;
+}
+.lesson-range__footer button { padding: .22rem .32rem; text-decoration: underline; }
