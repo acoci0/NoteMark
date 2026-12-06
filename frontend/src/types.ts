@@ -129,6 +129,8 @@ export type NoteRequestLifecycleStatus =
   | "Paused"
   | "Closed";
 
+export type NoteRequestPriority = "Normal" | "Urgent" | "Priority";
+
 export type StudentNoteRequest = {
   id: string;
   universityName: string;
@@ -145,6 +147,10 @@ export type StudentNoteRequest = {
   suggestedMaxPrice: number;
   createdAt: string;
   lifecycleStatus: NoteRequestLifecycleStatus;
+  priority?: NoteRequestPriority;
+  expiresAt?: string | null;
+  expiredAt?: string | null;
+  spotlightUntil?: string | null;
 };
 
 export type MarketplaceNoteRequest =
@@ -274,6 +280,7 @@ export type StudentRequestProgress = {
   courseName: string;
   topic: string | null;
   lifecycleStatus: NoteRequestLifecycleStatus;
+  expiredAt?: string | null;
   uploadedAt: string | null;
   readyAt: string | null;
   stage: "Waiting" | "Reviewing" | "WaitingForReplacement" | "Ready";
@@ -295,6 +302,6 @@ export type StudentRequestUpdate = {
   requestId: string;
   courseName: string;
   topic: string | null;
-  kind: "Uploaded" | "Ready";
+  kind: "Uploaded" | "Ready" | "Expired";
   createdAt: string;
 };

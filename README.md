@@ -243,3 +243,10 @@ Hata bildirimleri ve geliştirme önerileri için [GitHub Issues](https://github
 - Talep sahibi notun hazırlık durumunu ve gönderim/hazır bildirimlerini görür. Başarısız PDF üretimi hazır sayılmaz.
 - Hazır notların önizlemesi tek örnek sayfadır. Tek sayfalık notlarda tam içeriği açmamak için önizleme sunulmaz. Ücret/teslimat akışı değişmez.
 - Yayın sırası: üretim veritabanında `20261206213500_AddNoteRequestLessonDates` geçişini uygulayıp doğrulayın, ardından backend'i ve frontend'i yayınlayın. Geçiş iki nullable tarih alanı ekler; eski backend bu şemada çalışmaya devam eder. Backend yayınının sağlık kontrolü yeni alanlara erişimi doğrular. Uygulama sürümünü geri alırken tarih verisini korumak için şema geçişini geri almayın.
+
+### Talep önceliği ve süreler
+
+- Normal 14 gün (×1), Acil 7 gün (×1,25), Öncelikli 3 gün (×1,50). İlk 48 saat Öncelikli talep vitrin sıralaması ve hareketli çerçeve alır; üçüncü gün rozeti ve öncelik sırası korunur. Hareketi azaltma ayarında çerçeve sabittir.
+- Fiyat tahmini ve kaydı aynı sunucu hesabını kullanır; mevcut satış fiyatı onay akışı ve %20/%80 dağılımı değişmez.
+- Vadesi geçmiş kayıt satış panosundan hemen düşer ve yeni PDF kabul etmez. Çalışan servis vadesi dolan kayıtları dakikada bir kapatır; uygulama uyuyorsa ilk çalışmada/talep sahibi erişiminde tamamlar. Tekil uygulama içi bildirim gösterilir; eski siparişler ve PDF incelemeleri korunur.
+- Önceki kayıtlar geriye dönük kapanmaz. Yeni sürümü yayımlarken önce `20261206222531_AddNoteRequestPriorityAndExpiry` geçişini doğrulayın, ardından backend ve ön yüzü yayınlayın.

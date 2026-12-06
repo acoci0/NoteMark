@@ -72,6 +72,12 @@ public sealed class NoteRequest
     [MaxLength(16)]
     public string LifecycleStatus { get; set; } = NoteRequestLifecycle.Active;
 
+    public NoteRequestPriority Priority { get; set; } = NoteRequestPriority.Normal;
+
+    // No expiry is assigned retroactively to requests created before this feature.
+    public DateTimeOffset? ExpiresAt { get; set; }
+    public DateTimeOffset? ExpiredAt { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public ICollection<NoteSubmission> Submissions { get; set; } = [];

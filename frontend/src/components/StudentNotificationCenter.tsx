@@ -153,9 +153,10 @@ function buildNotifications(
   for (const item of progress) {
     if (!isRecent(item.createdAt)) continue;
     const ready = item.kind === "Ready";
+    const expired = item.kind === "Expired";
     notifications.push({
-      id: `owned-request:${item.id}:${item.kind}`, kind: "request", level: ready ? "success" : "info",
-      title: ready ? "Talebiniz için not hazır" : "Talebinize not gönderildi",
+      id: `owned-request:${item.id}:${item.kind}`, kind: "request", level: expired ? "warning" : ready ? "success" : "info",
+      title: expired ? "Talebinizin süresi doldu" : ready ? "Talebiniz için not hazır" : "Talebinize not gönderildi",
       message: [item.courseName, item.topic].filter(Boolean).join(" · "),
       createdAt: item.createdAt,
       targetPath: `/student/note-requests?talep=${encodeURIComponent(item.requestId)}`,

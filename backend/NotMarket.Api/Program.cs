@@ -333,6 +333,7 @@ builder.Services.AddSingleton<
  */
 builder.Services.AddHostedService<
     NoteReviewBackgroundService>();
+builder.Services.AddHostedService<NoteRequestExpiryService>();
 
 /*
  * OpenAI belge içerik dönüştürme servisi
@@ -609,7 +610,7 @@ app.MapGet("/health/note-request-lifecycle", async (
     {
         // Force the database to resolve the request schema even with zero rows.
         await db.NoteRequests.AsNoTracking()
-            .Select(x => new { x.LifecycleStatus, x.LessonDateFrom, x.LessonDateTo })
+            .Select(x => new { x.LifecycleStatus, x.LessonDateFrom, x.LessonDateTo, x.Priority, x.ExpiresAt, x.ExpiredAt })
             .Take(1)
             .ToListAsync(cancellationToken);
         return Results.Ok(new { status = "ok" });

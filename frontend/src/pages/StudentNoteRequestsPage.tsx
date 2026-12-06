@@ -28,6 +28,7 @@ import {
 } from "axios";
 
 import studentApi from "../api/studentClient";
+import { NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
 import StudentRequestProgressPanel from "../components/StudentRequestProgress";
 import { playStudentVerificationGenie } from "../utils/studentVerificationGenie";
 import { playStudentRequestLifecycleMotion } from "../utils/studentRequestLifecycleMotion";
@@ -486,6 +487,11 @@ export default function StudentNoteRequestsPage({
     return null;
   }
 
+  const visibleRequests = requests.map((request) => {
+    const expiredAt = progressById[request.id]?.expiredAt;
+    return expiredAt ? { ...request, expiredAt, lifecycleStatus: "Closed" as const } : request;
+  }).filter((request) => view !== "paused" || !!requestedId || request.lifecycleStatus === "Paused");
+
   return (
     <div className="student-requests-page">
       <header className="student-requests-header">
@@ -501,7 +507,7 @@ export default function StudentNoteRequestsPage({
 
             {!loading && (
               <span className="student-request-count">
-                {requests.length} talep
+                {visibleRequests.length} talep
               </span>
             )}
           </div>
@@ -528,7 +534,7 @@ export default function StudentNoteRequestsPage({
         </div>
       )}
 
-      {loading ? <p role="status">Talepler yükleniyor…</p> : requests.length === 0 ? (
+      {loading ? <p role="status">Talepler yükleniyor…</p> : visibleRequests.length === 0 ? (
         emptyStatePhase === "waiting" ? null : (
         <section
           className={`marketplace-empty notmark-request-board-empty${
@@ -574,7 +580,7 @@ export default function StudentNoteRequestsPage({
         )
       ) : (
         <div className="student-request-list">
-          {requests.map(
+          {visibleRequests.map(
             (request) => (
               <article
                 className="student-request-card"
@@ -624,7 +630,7 @@ export default function StudentNoteRequestsPage({
                     </p>
                     <span className={`notmark-request-state notmark-request-state--${request.lifecycleStatus.toLowerCase()}`}>
                       {request.lifecycleStatus === "Active" ? "Aktif"
-                        : request.lifecycleStatus === "Paused" ? "Beklemede" : "Kapalı"}
+                        : request.lifecycleStatus === "Paused" ? "Beklemede" : request.expiredAt ? "Süresi doldu" : "Kapalı"}
                     </span>
                   </div>
 
@@ -643,6 +649,8 @@ export default function StudentNoteRequestsPage({
                 </div>
 
                 <div className="student-request-card__academic">
+                  <NoteRequestPriorityBadge priority={request.priority} />
+                  {request.expiresAt && <span>Son gün: {new Date(request.expiresAt).toLocaleDateString("tr-TR")}</span>}
                   <span>
                     <GraduationCap size={14} />
                     {request.universityName}

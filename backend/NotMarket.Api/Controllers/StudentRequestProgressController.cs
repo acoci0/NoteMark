@@ -45,6 +45,7 @@ public sealed class StudentRequestProgressController(
     {
         if (BuyerId is not { } buyer) return Unauthorized();
         var ready = ReadyNotes;
+        await NoteRequestExpiry.CloseDueAsync(db, DateTimeOffset.UtcNow, ct, buyer);
         var owned = OwnedRequests(buyer);
         if (requestId is { } id)
             owned = owned.Where(r => r.Id == id);
@@ -58,7 +59,7 @@ public sealed class StudentRequestProgressController(
 
         var rows = await owned.Select(r => new
         {
-            r.Id, r.CourseName, r.Topic, r.LessonDateFrom, r.LessonDateTo, r.LifecycleStatus,
+            r.Id, r.CourseName, r.Topic, r.LessonDateFrom, r.LessonDateTo, r.LifecycleStatus, r.ExpiredAt,
             UploadedAt = r.Submissions.Min(n => (DateTimeOffset?)n.CreatedAt),
             ReadyAt = ready.Where(n => n.RequestId == r.Id).Max(n => n.PdfGeneratedAt),
             Reviewing = r.Submissions.Any(n => InReview.Contains(n.Status)),
@@ -69,7 +70,7 @@ public sealed class StudentRequestProgressController(
         return Ok(rows.Select(r => new
         {
             r.Id, r.CourseName, Topic = NoteRequest.DescribeScope(r.Topic, r.LessonDateFrom, r.LessonDateTo),
-            r.LifecycleStatus, r.UploadedAt, r.ReadyAt,
+            r.LifecycleStatus, r.ExpiredAt, r.UploadedAt, r.ReadyAt,
             Stage = r.ReadyAt.HasValue ? "Ready" : r.Reviewing ? "Reviewing"
                 : r.UploadedAt.HasValue ? "WaitingForReplacement" : "Waiting",
         }));
@@ -80,6 +81,7 @@ public sealed class StudentRequestProgressController(
     {
         if (BuyerId is not { } buyer) return Unauthorized();
         var cutoff = DateTimeOffset.UtcNow.AddDays(-60);
+        await NoteRequestExpiry.CloseDueAsync(db, DateTimeOffset.UtcNow, ct, buyer);
         var owned = OwnedRequests(buyer);
         var submitted = await db.NoteSubmissions.AsNoTracking()
             .Where(n => owned.Any(r => r.Id == n.RequestId) && n.CreatedAt >= cutoff)
@@ -94,10 +96,17 @@ public sealed class StudentRequestProgressController(
                 n.Request.LessonDateFrom, n.Request.LessonDateTo, CreatedAt = n.PdfGeneratedAt!.Value })
             .ToListAsync(ct);
 
+        var expired = await owned.Where(r => r.ExpiredAt >= cutoff)
+            .OrderByDescending(r => r.ExpiredAt).ThenBy(r => r.Id).Take(40)
+            .Select(r => new { r.Id, r.CourseName, r.Topic, r.LessonDateFrom, r.LessonDateTo, When = r.ExpiredAt!.Value })
+            .ToListAsync(ct);
+
         return Ok(submitted.Select(x => new RequestUpdate(x.Id, x.RequestId, x.CourseName,
                 NoteRequest.DescribeScope(x.Topic, x.LessonDateFrom, x.LessonDateTo), "Uploaded", x.CreatedAt))
             .Concat(available.Select(x => new RequestUpdate(x.Id, x.RequestId, x.CourseName,
                 NoteRequest.DescribeScope(x.Topic, x.LessonDateFrom, x.LessonDateTo), "Ready", x.CreatedAt)))
+            .Concat(expired.Select(x => new RequestUpdate(x.Id, x.Id, x.CourseName,
+                NoteRequest.DescribeScope(x.Topic, x.LessonDateFrom, x.LessonDateTo), "Expired", x.When)))
             .OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id).ThenBy(x => x.Kind).Take(40));
     }
 

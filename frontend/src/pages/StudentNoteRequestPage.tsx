@@ -20,9 +20,11 @@ import {
 } from "axios";
 
 import studentApi from "../api/studentClient";
+import { REQUEST_PRIORITY_OPTIONS, NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
 
 import type {
   NoteRequestContentType,
+  NoteRequestPriority,
   StudentNoteRequest,
   StudentVerificationItem,
 } from "../types";
@@ -30,6 +32,9 @@ import type {
 type ApiErrorResponse = {
   message?: string;
 };
+
+type PriceQuote = { min: number; max: number; multiplier: number; durationDays: number };
+const priceNumber = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 });
 
 const QUESTION_COUNTS =
   [10, 15, 20, 25, 30] as const;
@@ -100,6 +105,10 @@ export default function StudentNoteRequestPage() {
     useState<NoteRequestContentType>(
       "NoteOnly"
     );
+
+  const [priority, setPriority] = useState<NoteRequestPriority>("Normal");
+  const [quote, setQuote] = useState<{ key: string; data?: PriceQuote } | null>(null);
+  const [quoteRetry, setQuoteRetry] = useState(0);
 
   const [
     questionCount,
@@ -179,51 +188,23 @@ export default function StudentNoteRequestPage() {
    * Nihai fiyat aralığı backend tarafından
    * yeniden hesaplanır.
    */
-  const priceRange =
-    useMemo(() => {
-      if (
-        contentType ===
-        "NoteOnly"
-      ) {
-        return {
-          min: 90,
-          max: 140,
-        };
-      }
+  const quotedQuestionCount = contentType === "StudyQuestions" ? questionCount : undefined;
+  const quoteKey = `${contentType}:${quotedQuestionCount ?? ""}:${priority}:${quoteRetry}`;
+  const priceRange = quote?.key === quoteKey ? quote.data : undefined;
+  const quoteFailed = quote?.key === quoteKey && !quote.data;
 
-      if (
-        contentType ===
-        "DetailedSummary"
-      ) {
-        return {
-          min: 100,
-          max: 150,
-        };
-      }
-
-      const multiplier =
-        questionCount === 10
-          ? 1
-          : questionCount === 15
-            ? 1.1
-            : questionCount === 20
-              ? 1.2
-              : questionCount === 25
-                ? 1.3
-                : 1.4;
-
-      return {
-        min: Math.round(
-          90 * multiplier
-        ),
-        max: Math.round(
-          140 * multiplier
-        ),
-      };
-    }, [
-      contentType,
-      questionCount,
-    ]);
+  useEffect(() => {
+    const controller = new AbortController();
+    studentApi.get<PriceQuote>("/student/note-requests/quote", {
+      signal: controller.signal,
+      params: { contentType, questionCount: quotedQuestionCount, priority },
+    }).then(({ data }) => {
+      if (!controller.signal.aborted) setQuote({ key: quoteKey, data });
+    }).catch(() => {
+      if (!controller.signal.aborted) setQuote({ key: quoteKey });
+    });
+    return () => controller.abort();
+  }, [contentType, quotedQuestionCount, priority, quoteKey]);
 
   useEffect(() => {
     const load =
@@ -332,6 +313,7 @@ export default function StudentNoteRequestPage() {
       return;
     }
 
+    if (!priceRange) return;
     setSubmitting(true);
 
     try {
@@ -349,6 +331,7 @@ export default function StudentNoteRequestPage() {
             lessonDateFrom: scope === "date" ? lessonDateFrom : null,
             lessonDateTo: scope === "date" && dateMode === "range" ? lessonDateTo : null,
             contentType,
+            priority,
 
             questionCount:
               contentType ===
@@ -870,47 +853,42 @@ export default function StudentNoteRequestPage() {
           </label>
         </section>
 
-        <aside className="note-request-price-card">
-          <div>
-            <span>
-              Tahmini fiyat aralığı
-            </span>
-
-            <strong>
-              {priceRange.min} TL
-              {" – "}
-              {priceRange.max} TL
-            </strong>
+        <fieldset className="note-request-panel request-priority-choices">
+          <legend>Talep önceliği</legend>
+          <p>Öncelik görünürlüğü artırır; teslim süresi garantisi vermez.</p>
+          <div className="request-priority-choices__grid">
+            {REQUEST_PRIORITY_OPTIONS.map((option) => (
+              <label key={option.value} className="request-priority-choice">
+                <input type="radio" name="request-priority" value={option.value}
+                  checked={priority === option.value} onChange={() => setPriority(option.value)} />
+                <span><NoteRequestPriorityBadge priority={option.value} /></span>
+                <small>{option.days} gün · {option.extra}</small>
+              </label>
+            ))}
           </div>
+        </fieldset>
 
-          <p>
-            Bu fiyat sistem
-            tarafından seçtiğiniz
-            içerik türü ve soru
-            adedine göre hesaplanır.
-            Nihai kontrol backend
-            tarafından yapılır.
-          </p>
-
-          {contentType ===
-            "StudyQuestions" && (
-            <div className="note-request-price-meta">
-              <ListChecks
-                size={17}
-              />
-
-              {
-                questionCount
-              }{" "}
-              çalışma sorusu
-            </div>
-          )}
+        <aside className="note-request-price-card request-price-summary">
+          <div aria-live="polite">
+            <span>Tahmini fiyat aralığı</span>
+            <strong>{priceRange
+              ? `${priceNumber.format(priceRange.min)}–${priceNumber.format(priceRange.max)} TL`
+              : quoteFailed ? "Hesaplanamadı" : "Hesaplanıyor…"}</strong>
+          </div>
+          {priceRange && <p className="request-price-summary__details">
+            {CONTENT_OPTIONS.find((option) => option.value === contentType)?.title}
+            {quotedQuestionCount ? ` · ${quotedQuestionCount} soru` : ""} · {priceRange.durationDays} gün
+            {priceRange.multiplier > 1 ? ` · %${Math.round((priceRange.multiplier - 1) * 100)} öncelik farkı` : ""}
+          </p>}
+          {quoteFailed && <button type="button" className="secondary-button"
+            onClick={() => setQuoteRetry((previous) => previous + 1)}>Fiyatı tekrar hesapla</button>}
+          <p>Bu bir tahmindir. Talep oluşturmak ücretli değildir.</p>
 
           <button
             className="primary-button note-request-submit nm-action nm-action--accent"
             type="submit"
             disabled={
-              submitting ||
+              submitting || !priceRange ||
               approvedVerifications
                 .length === 0
             }
