@@ -150,6 +150,10 @@ dotnet run --launch-profile https
 
 **Migration notu:** Mevcut EF Core migration dosyaları repoda tutulur. Backend, `Development` ortamında başlangıçta bekleyen migration'ları uygular. Her kurulumda yeniden `dotnet ef migrations add InitialCreate` çalıştırmayın; bu komut yeni migration üretmek içindir.
 
+Geliştirme ortamı ilk başlangıçta akademik kataloğu yerel veritabanına yükler.
+Demo kayıtları varsayılan olarak kapalıdır. Yalnızca kişisel test veritabanında
+açmak için DatabaseInitialization__SeedDemoDataOnStartup=true ayarını kullanın.
+
 **Yapılandırma notu:** Backend başlangıçta OpenAI yapılandırmasını doğrular. Geçerli bir API anahtarı tanımlanmamışsa uygulama başlatılamaz. PDF üretimi için ayrıca `tectonic` komutunun çalıştırılabilir olması gerekir.
 
 ### 4. Frontend'i çalıştırın

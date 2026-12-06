@@ -10,8 +10,21 @@ on:
 
 jobs:
   backend:
-    name: Backend Build
+    name: Backend Build and Smoke Test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: notmark_regression
+          POSTGRES_PASSWORD: notmark-ci-local-only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d notmark_regression"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
 
     steps:
       - name: Repository kodlarini al
@@ -31,6 +44,9 @@ jobs:
           backend/NotMarket.Api/NotMarket.Api.csproj
           --configuration Release
           --no-restore
+
+      - name: NotMark öğrenci akışı ve kesinti testi
+        run: python3 tests/smoke_pilot.py
 
   frontend:
     name: Frontend Build

@@ -123,6 +123,38 @@ public sealed class OrdersController(
         return Ok(order);
     }
 
+    [HttpPost("{orderId:guid}/cancel")]
+    public async Task<IActionResult> Cancel(Guid orderId, CancellationToken cancellationToken)
+    {
+        var buyerId = GetUserId();
+        if (buyerId is null)
+            return Unauthorized();
+
+        if (!await db.Users.AnyAsync(
+                x => x.Id == buyerId && x.Status == AccountStatus.Active, cancellationToken))
+            return Forbid();
+
+        var order = db.Orders.Where(x => x.Id == orderId && x.BuyerId == buyerId);
+        var now = DateTimeOffset.UtcNow;
+        var updated = await order
+            .Where(x => x.Status == OrderStatus.PendingPayment && x.Payment == null)
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(x => x.Status, OrderStatus.Cancelled)
+                .SetProperty(x => x.CancelledAt, (DateTimeOffset?)now), cancellationToken);
+
+        if (updated == 1)
+            return NoContent();
+
+        var status = await order.Select(x => (OrderStatus?)x.Status)
+            .SingleOrDefaultAsync(cancellationToken);
+        return status switch
+        {
+            null => NotFound(),
+            OrderStatus.Cancelled => NoContent(),
+            _ => Conflict(new { message = "Yalnızca ödeme işlemi başlatılmamış siparişler iptal edilebilir." })
+        };
+    }
+
     /*
      * Yalnızca ödeme işlemi başarıyla
      * tamamlanmış siparişin sahibi,

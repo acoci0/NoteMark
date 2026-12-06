@@ -450,12 +450,10 @@ public sealed class StudentNoteSubmissionsController(
         }
 
         /*
-         * Yalnızca dosya uzantısına güvenilmez.
-         * Dosyanın %PDF- başlığıyla başlaması
-         * gerekir.
+         * Dosya uzantısının yanı sıra belge yapısı da doğrulanır.
          */
         if (
-            !await IsPdfAsync(
+            !await UploadedPdfValidator.IsValidAsync(
                 upload.Document,
                 cancellationToken)
         )
@@ -463,7 +461,7 @@ public sealed class StudentNoteSubmissionsController(
             return BadRequest(new
             {
                 message =
-                    "Dosyanın gerçek PDF formatında olduğu doğrulanamadı."
+                    "PDF açılamadı. Geçerli, şifresiz bir PDF yükleyin."
             });
         }
 
@@ -809,44 +807,6 @@ public sealed class StudentNoteSubmissionsController(
             out var id)
             ? id
             : null;
-    }
-
-    private static async Task<bool> IsPdfAsync(
-        IFormFile file,
-        CancellationToken cancellationToken)
-    {
-        await using var stream =
-            file.OpenReadStream();
-
-        var header =
-            new byte[5];
-
-        var totalRead =
-            0;
-
-        while (totalRead < header.Length)
-        {
-            var read =
-                await stream.ReadAsync(
-                    header.AsMemory(
-                        totalRead,
-                        header.Length -
-                        totalRead),
-                    cancellationToken);
-
-            if (read == 0)
-            {
-                return false;
-            }
-
-            totalRead +=
-                read;
-        }
-
-        return header
-            .AsSpan()
-            .SequenceEqual(
-                "%PDF-"u8);
     }
 
     private async Task TryDeleteDocumentAsync(

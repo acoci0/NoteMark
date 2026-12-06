@@ -405,7 +405,7 @@ public sealed class StudentVerificationsController(
          * başlaması gerekir.
          */
         if (
-            !await IsPdfAsync(
+            !await UploadedPdfValidator.IsValidAsync(
                 request.Document,
                 cancellationToken)
         )
@@ -413,7 +413,7 @@ public sealed class StudentVerificationsController(
             return BadRequest(new
             {
                 message =
-                    "Dosyanın gerçek PDF formatında olduğu doğrulanamadı."
+                    "PDF açılamadı. Geçerli, şifresiz bir PDF yükleyin."
             });
         }
 
@@ -755,42 +755,6 @@ public sealed class StudentVerificationsController(
             out var id)
             ? id
             : null;
-    }
-
-    /*
-     * PDF dosyasının magic-byte kontrolünü yapar.
-     *
-     * Beklenen başlangıç:
-     * %PDF-
-     */
-    private static async Task<bool> IsPdfAsync(
-        IFormFile file,
-        CancellationToken cancellationToken)
-    {
-        await using var stream =
-            file.OpenReadStream();
-
-        var header =
-            new byte[5];
-
-        var read =
-            await stream.ReadAsync(
-                header.AsMemory(
-                    0,
-                    header.Length),
-                cancellationToken);
-
-        if (read < header.Length)
-        {
-            return false;
-        }
-
-        return
-            header[0] == 0x25 && // %
-            header[1] == 0x50 && // P
-            header[2] == 0x44 && // D
-            header[3] == 0x46 && // F
-            header[4] == 0x2D;   // -
     }
 
     /*
