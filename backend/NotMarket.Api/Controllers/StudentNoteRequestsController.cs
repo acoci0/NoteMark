@@ -63,7 +63,6 @@ public sealed class StudentNoteRequestsController(
         if (!NoteRequestPriorityPolicy.TryParse(priority, out var tier))
             return BadRequest(new { message = "Geçersiz talep önceliği filtresi." });
 
-        var spotlightCutoff = now.AddDays(-NoteRequestPriorityPolicy.SpotlightDays);
         var matchingRequests = await db.NoteRequests.AsNoTracking()
             .Where(request => request.BuyerId != sellerId.Value &&
                 request.LifecycleStatus == NoteRequestLifecycle.Active &&
@@ -76,8 +75,7 @@ public sealed class StudentNoteRequestsController(
                     (v.ExpiresAt == null || v.ExpiresAt > now) &&
                     v.UniversityName == request.UniversityName &&
                     v.DepartmentName == request.DepartmentName))
-            .OrderByDescending(r => r.Priority == NoteRequestPriority.Priority && r.CreatedAt > spotlightCutoff)
-            .ThenByDescending(r => r.Priority)
+            .OrderByDescending(r => r.Priority)
             .ThenByDescending(r => r.CreatedAt).ThenBy(r => r.Id).Take(100)
             .ToListAsync(cancellationToken);
 
@@ -692,7 +690,7 @@ public sealed class StudentNoteRequestsController(
 
     private static DateTimeOffset? SpotlightUntil(NoteRequest request) =>
         request.Priority == NoteRequestPriority.Priority
-            ? request.CreatedAt.AddDays(NoteRequestPriorityPolicy.SpotlightDays)
+            ? request.ExpiresAt
             : null;
 
     private static NoteRequestResponse

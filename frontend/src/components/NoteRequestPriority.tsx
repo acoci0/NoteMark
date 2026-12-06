@@ -11,7 +11,7 @@ export const REQUEST_PRIORITY_OPTIONS = [
 export function NoteRequestPriorityBadge({ priority = "Normal" }: { priority?: NoteRequestPriority }) {
   const info = REQUEST_PRIORITY_OPTIONS.find((item) => item.value === priority) ?? REQUEST_PRIORITY_OPTIONS[0];
   const Icon = info.icon;
-  return <span className={`request-priority-badge request-priority-badge--${info.value.toLowerCase()}`}>
+  return <strong className={`request-priority-badge request-priority-badge--${info.value.toLowerCase()}`}>
     <Icon size={14} aria-hidden="true" /> {info.label}
-  </span>;
+  </strong>;
 }

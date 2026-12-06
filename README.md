@@ -246,7 +246,7 @@ Hata bildirimleri ve geliştirme önerileri için [GitHub Issues](https://github
 
 ### Talep önceliği ve süreler
 
-- Normal 14 gün (×1), Acil 7 gün (×1,25), Öncelikli 3 gün (×1,50). İlk 48 saat Öncelikli talep vitrin sıralaması ve hareketli çerçeve alır; üçüncü gün rozeti ve öncelik sırası korunur. Hareketi azaltma ayarında çerçeve sabittir.
+- Normal 14 gün (×1), Acil 7 gün (×1,25), Öncelikli 3 gün (×1,50). Öncelikli talep 72 saat boyunca en üst grupta ve hareketli çerçeveyle görünür; süre dolunca panodan kalkar. Hareketi azaltma ayarında çerçeve sabittir.
 - Fiyat tahmini ve kaydı aynı sunucu hesabını kullanır; mevcut satış fiyatı onay akışı ve %20/%80 dağılımı değişmez.
 - Vadesi geçmiş kayıt satış panosundan hemen düşer ve yeni PDF kabul etmez. Çalışan servis vadesi dolan kayıtları dakikada bir kapatır; uygulama uyuyorsa ilk çalışmada/talep sahibi erişiminde tamamlar. Tekil uygulama içi bildirim gösterilir; eski siparişler ve PDF incelemeleri korunur.
 - Önceki kayıtlar geriye dönük kapanmaz. Yeni sürümü yayımlarken önce `20261206222531_AddNoteRequestPriorityAndExpiry` geçişini doğrulayın, ardından backend ve ön yüzü yayınlayın.

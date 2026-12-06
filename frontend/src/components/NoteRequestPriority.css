@@ -6,14 +6,14 @@
   padding: .18rem .48rem;
   border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
   border-radius: 999px;
-  background: color-mix(in srgb, currentColor 9%, transparent);
-  color: var(--student-text);
+  background: light-dark(#eef2f7, #252e39);
+  color: light-dark(#374356, #e0e8f3);
   white-space: nowrap;
   font-size: .77rem;
   font-weight: 700;
 }
-.request-priority-badge--urgent { color: light-dark(#8a410c, #ffbd78); }
-.request-priority-badge--priority { color: light-dark(#5732a0, #d7b6ff); }
+.request-priority-badge--urgent { color: light-dark(#753409, #ffd39e); background: light-dark(#fff0dd, #412b1b); }
+.request-priority-badge--priority { color: light-dark(#4a268d, #e6d1ff); background: light-dark(#f2e8ff, #392752); }
 .student-app-shell[data-theme="light"] .request-priority-badge { color-scheme: light; }
 .student-app-shell[data-theme="dark"] .request-priority-badge { color-scheme: dark; }
 .request-priority-filter {

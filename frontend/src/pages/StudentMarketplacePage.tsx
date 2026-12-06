@@ -119,6 +119,23 @@ export default function StudentMarketplacePage() {
     };
   }, [priorityFilter]);
 
+  // Remove expired cards from an already-open board at the deadline, independent of polling.
+  const [boardTime, setBoardTime] = useState(Date.now);
+  useEffect(() => {
+    const now = Date.now();
+    const next = requests.reduce((earliest, request) => {
+      const deadline = request.expiresAt ? Date.parse(request.expiresAt) : Number.NaN;
+      return deadline > now ? Math.min(earliest, deadline) : earliest;
+    }, Number.POSITIVE_INFINITY);
+    if (!Number.isFinite(next)) return;
+    const timeout = window.setTimeout(() => setBoardTime(Date.now()), Math.min(next - now, 2_147_483_647));
+    return () => window.clearTimeout(timeout);
+  }, [requests, boardTime]);
+  const currentTime = Math.max(boardTime, Date.now());
+  const activeRequests = requests.filter((request) =>
+    (priorityFilter === "All" || (request.priority ?? "Normal") === priorityFilter) &&
+    (!request.expiresAt || Date.parse(request.expiresAt) > currentTime));
+
   // NOTMARK_UNIFIED_NOTIFICATIONS_V17
   // 5 sn görünür + 1,4 sn kaybolma.
   useEffect(() => {
@@ -279,7 +296,7 @@ export default function StudentMarketplacePage() {
 
             {!loading && (
               <span className="marketplace-request-count">
-                {requests.length} talep
+                {activeRequests.length} talep
               </span>
             )}
           </div>
@@ -324,7 +341,7 @@ export default function StudentMarketplacePage() {
         </div>
       )}
 
-      {loading ? <p role="status">Talepler yükleniyor…</p> : requests.length === 0 ? (
+      {loading ? <p role="status">Talepler yükleniyor…</p> : activeRequests.length === 0 ? (
         <section className="marketplace-empty">
           <LayoutGrid size={30} />
 
@@ -341,10 +358,10 @@ export default function StudentMarketplacePage() {
         </section>
       ) : (
         <section className="marketplace-grid">
-          {requests.map(
+          {activeRequests.map(
             (request) => (
               <article
-                className={`marketplace-card${request.spotlightUntil && Date.parse(request.spotlightUntil) > Date.now()
+                className={`marketplace-card${request.spotlightUntil && Date.parse(request.spotlightUntil) > currentTime
                   ? " marketplace-card--spotlight" : ""}`}
                 key={request.id}
               >

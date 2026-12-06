@@ -9,8 +9,6 @@ public enum NoteRequestPriority
 
 public static class NoteRequestPriorityPolicy
 {
-    public const int SpotlightDays = 2;
-
     public static bool TryParse(string? value, out NoteRequestPriority priority)
     {
         priority = value switch

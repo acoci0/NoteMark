@@ -221,7 +221,12 @@ def run():
                 assert (quote['min'],quote['max'],quote['durationDays'])==(minimum,maximum,days)
                 filtered=api(request_path+'/marketplace?priority='+tier,token=seller)
                 assert any(x['id']==req['id'] for x in filtered) and all(x['priority']==tier for x in filtered)
-            assert priority['spotlightUntil'] != priority['expiresAt']
+            assert priority['spotlightUntil'] == priority['expiresAt']
+            sql("""UPDATE "NoteRequests" SET "CreatedAt"=now()-interval '49 hours',
+                        "ExpiresAt"=now()+interval '23 hours' WHERE "Id"=:'id'::uuid;""", id=priority['id'])
+            at_49h=api(request_path+'/marketplace',token=seller)[0]
+            assert at_49h['id']==priority['id'] and at_49h['spotlightUntil']==at_49h['expiresAt']
+            assert datetime.datetime.fromisoformat(at_49h['spotlightUntil']) > datetime.datetime.now(datetime.timezone.utc)
             assert api(request_path+'/quote?contentType=StudyQuestions&questionCount=20&priority=Priority',token=buyer)['min']==162
             api(request_path+'/quote?contentType=NoteOnly',ok=(401,))
             api(request_path+'/marketplace?priority=bad',token=seller,ok=(400,))
