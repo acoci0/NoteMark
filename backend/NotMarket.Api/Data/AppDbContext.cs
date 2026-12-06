@@ -420,6 +420,9 @@ public sealed class AppDbContext(
             "NoteRequests",
             table =>
             {
+                table.HasCheckConstraint("CK_NoteRequests_LessonDateScope",
+                    """("LessonDateFrom" IS NULL AND "LessonDateTo" IS NULL) OR ("LessonDateFrom" IS NOT NULL AND "Topic" IS NULL AND ("LessonDateTo" IS NULL OR "LessonDateTo" > "LessonDateFrom"))""");
+
                 table.HasCheckConstraint(
                     "CK_NoteRequests_QuestionCount",
                     "(" +

@@ -1,0 +1,41 @@
+.request-progress {
+  display: grid;
+  justify-items: start;
+  gap: .45rem;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: .85rem;
+  padding: .95rem 1.1rem;
+  margin-block: .75rem;
+}
+.request-progress p, .request-preview-dialog p, .request-preview-card h3, .request-preview-dialog h2 { margin: 0; }
+.request-progress-muted { font-size: .85rem; opacity: .8; }
+.request-progress-ready { color: var(--nm-accent, inherit); }
+.request-preview-list { display: grid; width: 100%; gap: .65rem; margin-top: .45rem; }
+.request-preview-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .65rem 1rem;
+  flex-wrap: wrap;
+  border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  padding-block: .7rem .2rem;
+}
+.request-preview-card h3 { font-size: 1rem; }
+.request-preview-card p { font-size: .88rem; margin-top: .25rem; }
+.request-preview-dialog {
+  box-sizing: border-box;
+  width: min(60rem, calc(100vw - 1.5rem));
+  max-height: calc(100dvh - 1.5rem);
+  overflow: auto;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 1rem;
+  background: Canvas;
+  color: CanvasText;
+}
+.request-preview-dialog::backdrop { background: rgb(0 0 0 / .65); }
+.request-preview-dialog header { display: flex; justify-content: space-between; align-items: start; gap: .75rem; margin-bottom: .85rem; }
+.request-preview-dialog h2 { overflow-wrap: anywhere; }
+.request-preview-dialog .secondary-button { margin-block: .4rem; }
+.request-preview-external { display: inline-block; margin-block: .55rem .75rem; text-decoration: underline; }
+.request-preview-dialog iframe { display: block; width: 100%; height: min(63dvh, 54rem); border: 0; }

@@ -544,6 +544,7 @@ builder.Services.AddCors(options =>
         "Frontend",
         policy =>
         {
+            policy.WithExposedHeaders("X-Note-Page-Count");
             if (builder.Environment.IsDevelopment())
             {
                 policy
@@ -606,9 +607,9 @@ app.MapGet("/health/note-request-lifecycle", async (
 {
     try
     {
-        // Force the database to resolve the new column even with zero rows.
+        // Force the database to resolve the request schema even with zero rows.
         await db.NoteRequests.AsNoTracking()
-            .Select(x => x.LifecycleStatus)
+            .Select(x => new { x.LifecycleStatus, x.LessonDateFrom, x.LessonDateTo })
             .Take(1)
             .ToListAsync(cancellationToken);
         return Results.Ok(new { status = "ok" });

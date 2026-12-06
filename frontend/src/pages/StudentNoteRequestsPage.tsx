@@ -20,6 +20,7 @@ import {
 
 import {
   Link,
+  useSearchParams,
 } from "react-router-dom";
 
 import {
@@ -27,11 +28,13 @@ import {
 } from "axios";
 
 import studentApi from "../api/studentClient";
+import StudentRequestProgressPanel from "../components/StudentRequestProgress";
 import { playStudentVerificationGenie } from "../utils/studentVerificationGenie";
 import { playStudentRequestLifecycleMotion } from "../utils/studentRequestLifecycleMotion";
 
 import type {
   StudentNoteRequest,
+  StudentRequestProgress,
 } from "../types";
 
 type ApiErrorResponse = {
@@ -60,6 +63,11 @@ export default function StudentNoteRequestsPage({
     error,
     setError,
   ] = useState("");
+
+  const [searchParams] = useSearchParams();
+  const requestedId = searchParams.get("talep");
+  const [progressById, setProgressById] = useState<Record<string, StudentRequestProgress>>({});
+  const [progressFailed, setProgressFailed] = useState(false);
 
   const [busyId, setBusyId] = useState<string | null>(null);
   // NOTMARK_REQUEST_GENIE_V3
@@ -198,40 +206,66 @@ export default function StudentNoteRequestsPage({
   }, [confirmation, busyId]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
     const load = async () => {
       setLoading(true);
       setError("");
       setEmptyStatePhase("ready");
+      setRequests([]);
 
       try {
-        const { data } =
-          await studentApi.get<
-            StudentNoteRequest[]
-          >(
-            view === "paused"
-              ? "/student/note-requests/mine?status=Paused"
-              : "/student/note-requests/mine"
-          );
-
-        setRequests(data.filter((request) =>
-          view === "paused"
-            ? request.lifecycleStatus === "Paused"
-            : request.lifecycleStatus !== "Paused"
-        ));
+        const records = requestedId
+          ? [(await studentApi.get<StudentNoteRequest>(
+            `/student/note-requests/${encodeURIComponent(requestedId)}`, options,
+          )).data]
+          : (await studentApi.get<StudentNoteRequest[]>(
+            view === "paused" ? "/student/note-requests/mine?status=Paused" : "/student/note-requests/mine",
+            options,
+          )).data;
+        if (!controller.signal.aborted) setRequests(records);
       } catch (requestError) {
-        setError(
-          getErrorMessage(
-            requestError,
-            "Not talepleri yüklenemedi."
-          )
+        if (!controller.signal.aborted) setError(
+          getErrorMessage(requestError, "Not talepleri yüklenemedi."),
         );
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
-
     void load();
-  }, [view]);
+    return () => controller.abort();
+  }, [view, requestedId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let inFlight = false;
+    const load = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const { data } = await studentApi.get<StudentRequestProgress[]>("/student/note-requests/progress", {
+          signal: controller.signal, params: requestedId ? { requestId: requestedId } : undefined,
+        });
+        if (!controller.signal.aborted) {
+          setProgressById(Object.fromEntries(data.map((item) => [item.id, item])));
+          setProgressFailed(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setProgressFailed(true);
+      } finally {
+        inFlight = false;
+      }
+    };
+    void load();
+    const refresh = () => { if (document.visibilityState === "visible") void load(); };
+    const interval = window.setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [requestedId]);
 
   const changeRequest = async (
     request: StudentNoteRequest,
@@ -462,7 +496,7 @@ export default function StudentNoteRequestsPage({
 
           <div className="student-requests-title-row">
             <h1>
-              {view === "paused" ? "Beklemeye Aldıklarım" : "Taleplerim"}
+              {requestedId ? "Talep Detayı" : view === "paused" ? "Beklemeye Aldıklarım" : "Taleplerim"}
             </h1>
 
             {!loading && (
@@ -479,6 +513,7 @@ export default function StudentNoteRequestsPage({
           </p>
         </div>
 
+        {requestedId && <Link className="secondary-button" to="/student/note-requests">Tüm taleplerime dön</Link>}
       </header>
 
       {notice && (
@@ -493,7 +528,7 @@ export default function StudentNoteRequestsPage({
         </div>
       )}
 
-      {requests.length === 0 ? (
+      {loading ? <p role="status">Talepler yükleniyor…</p> : requests.length === 0 ? (
         emptyStatePhase === "waiting" ? null : (
         <section
           className={`marketplace-empty notmark-request-board-empty${
@@ -684,6 +719,14 @@ export default function StudentNoteRequestsPage({
                     </div>
                   </div>
                 )}
+
+                <StudentRequestProgressPanel
+                  key={`${request.id}:${requestedId ?? "list"}`}
+                  requestId={request.id}
+                  progress={progressById[request.id]}
+                  failed={progressFailed || (Object.keys(progressById).length > 0 && !progressById[request.id])}
+                  initiallyOpen={requestedId === request.id}
+                />
 
                 <div className="notmark-request-actions">
                   {request.lifecycleStatus === "Active" && (

@@ -136,6 +136,8 @@ export type StudentNoteRequest = {
   courseName: string;
   classLevel: number;
   topic: string;
+  lessonDateFrom?: string | null;
+  lessonDateTo?: string | null;
   contentType: NoteRequestContentType | "Legacy";
   questionCount?: number | null;
   additionalNotes?: string | null;
@@ -264,5 +266,35 @@ export type AdminNoteDetail = {
   pdfTemplateVersion?: string | null;
   pdfCompilerName?: string | null;
   aiReview?: AdminNoteAiReview | null;
+  createdAt: string;
+};
+
+export type StudentRequestProgress = {
+  id: string;
+  courseName: string;
+  topic: string | null;
+  lifecycleStatus: NoteRequestLifecycleStatus;
+  uploadedAt: string | null;
+  readyAt: string | null;
+  stage: "Waiting" | "Reviewing" | "WaitingForReplacement" | "Ready";
+};
+
+export type StudentReadyNote = {
+  id: string;
+  title: string;
+  courseName: string;
+  topic: string | null;
+  contentType: NoteRequestContentType | "Legacy";
+  salePrice: number;
+  createdAt: string;
+  pdfGeneratedAt: string;
+};
+
+export type StudentRequestUpdate = {
+  id: string;
+  requestId: string;
+  courseName: string;
+  topic: string | null;
+  kind: "Uploaded" | "Ready";
   createdAt: string;
 };

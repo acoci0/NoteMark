@@ -1,0 +1,186 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using NotMarket.Api.Data;
+using NotMarket.Api.Domain;
+using NotMarket.Api.Services;
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.Writer;
+
+namespace NotMarket.Api.Controllers;
+
+[ApiController]
+[Route("api/student/note-requests")]
+[Authorize(Policy = "StudentOnly")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+public sealed class StudentRequestProgressController(
+    AppDbContext db, INoteDocumentStorage storage, ILogger<StudentRequestProgressController> logger) : ControllerBase
+{
+    private const int MaxPdfBytes = 15 * 1024 * 1024;
+    // Bound PDF parsing concurrency on the small App Service instance.
+    private static readonly SemaphoreSlim PreviewSlots = new(2);
+    private static readonly NoteSubmissionStatus[] InReview =
+    [
+        NoteSubmissionStatus.Uploaded, NoteSubmissionStatus.AiReview,
+        NoteSubmissionStatus.ManualReview, NoteSubmissionStatus.PdfGeneration,
+        NoteSubmissionStatus.PdfGenerating
+    ];
+
+    private IQueryable<NoteSubmission> ReadyNotes =>
+        db.NoteSubmissions.AsNoTracking().Where(n =>
+            n.Status == NoteSubmissionStatus.Approved && n.SalePrice > 0 &&
+            n.PdfGeneratedAt != null && n.GeneratedPdfBlobPath != null &&
+            n.GeneratedPdfBlobPath.Trim() != "" && n.Seller.Status == AccountStatus.Active);
+
+    private IQueryable<NoteRequest> OwnedRequests(Guid buyer) =>
+        db.NoteRequests.AsNoTracking().Where(r =>
+            r.BuyerId == buyer && r.LifecycleStatus != NoteRequestLifecycle.Deleted &&
+            db.Users.Any(u => u.Id == buyer && u.Status == AccountStatus.Active));
+
+    private Guid? BuyerId => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
+
+    [HttpGet("progress")]
+    public async Task<IActionResult> Progress([FromQuery] Guid? requestId, CancellationToken ct)
+    {
+        if (BuyerId is not { } buyer) return Unauthorized();
+        var ready = ReadyNotes;
+        var owned = OwnedRequests(buyer);
+        if (requestId is { } id)
+            owned = owned.Where(r => r.Id == id);
+        else
+        {
+            var cutoff = DateTimeOffset.UtcNow.AddDays(-60);
+            owned = owned.OrderByDescending(r => r.Submissions.Any(n =>
+                    n.CreatedAt >= cutoff || n.PdfGeneratedAt >= cutoff))
+                .ThenByDescending(r => r.CreatedAt).Take(250);
+        }
+
+        var rows = await owned.Select(r => new
+        {
+            r.Id, r.CourseName, r.Topic, r.LessonDateFrom, r.LessonDateTo, r.LifecycleStatus,
+            UploadedAt = r.Submissions.Min(n => (DateTimeOffset?)n.CreatedAt),
+            ReadyAt = ready.Where(n => n.RequestId == r.Id).Max(n => n.PdfGeneratedAt),
+            Reviewing = r.Submissions.Any(n => InReview.Contains(n.Status)),
+        }).ToListAsync(ct);
+
+        if (requestId.HasValue && rows.Count == 0) return NotFound();
+
+        return Ok(rows.Select(r => new
+        {
+            r.Id, r.CourseName, Topic = NoteRequest.DescribeScope(r.Topic, r.LessonDateFrom, r.LessonDateTo),
+            r.LifecycleStatus, r.UploadedAt, r.ReadyAt,
+            Stage = r.ReadyAt.HasValue ? "Ready" : r.Reviewing ? "Reviewing"
+                : r.UploadedAt.HasValue ? "WaitingForReplacement" : "Waiting",
+        }));
+    }
+
+    [HttpGet("progress/updates")]
+    public async Task<IActionResult> Updates(CancellationToken ct)
+    {
+        if (BuyerId is not { } buyer) return Unauthorized();
+        var cutoff = DateTimeOffset.UtcNow.AddDays(-60);
+        var owned = OwnedRequests(buyer);
+        var submitted = await db.NoteSubmissions.AsNoTracking()
+            .Where(n => owned.Any(r => r.Id == n.RequestId) && n.CreatedAt >= cutoff)
+            .OrderByDescending(n => n.CreatedAt).ThenBy(n => n.Id).Take(40)
+            .Select(n => new { n.Id, n.RequestId, n.Request.CourseName, n.Request.Topic,
+                n.Request.LessonDateFrom, n.Request.LessonDateTo, n.CreatedAt })
+            .ToListAsync(ct);
+        var available = await ReadyNotes
+            .Where(n => owned.Any(r => r.Id == n.RequestId) && n.PdfGeneratedAt >= cutoff)
+            .OrderByDescending(n => n.PdfGeneratedAt).ThenBy(n => n.Id).Take(40)
+            .Select(n => new { n.Id, n.RequestId, n.Request.CourseName, n.Request.Topic,
+                n.Request.LessonDateFrom, n.Request.LessonDateTo, CreatedAt = n.PdfGeneratedAt!.Value })
+            .ToListAsync(ct);
+
+        return Ok(submitted.Select(x => new RequestUpdate(x.Id, x.RequestId, x.CourseName,
+                NoteRequest.DescribeScope(x.Topic, x.LessonDateFrom, x.LessonDateTo), "Uploaded", x.CreatedAt))
+            .Concat(available.Select(x => new RequestUpdate(x.Id, x.RequestId, x.CourseName,
+                NoteRequest.DescribeScope(x.Topic, x.LessonDateFrom, x.LessonDateTo), "Ready", x.CreatedAt)))
+            .OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id).ThenBy(x => x.Kind).Take(40));
+    }
+
+    public sealed record RequestUpdate(
+        Guid Id, Guid RequestId, string CourseName, string Topic, string Kind, DateTimeOffset CreatedAt);
+
+    [HttpGet("{requestId:guid}/ready-notes")]
+    public async Task<IActionResult> GetReadyNotes(Guid requestId, CancellationToken ct)
+    {
+        if (BuyerId is not { } buyer) return Unauthorized();
+        if (!await OwnedRequests(buyer).AnyAsync(r => r.Id == requestId, ct)) return NotFound();
+
+        var notes = await ReadyNotes.Where(n => n.RequestId == requestId)
+            .OrderByDescending(n => n.PdfGeneratedAt).ThenBy(n => n.Id).Take(100)
+            .Select(n => new
+            {
+                n.Id, n.Title, n.CreatedAt, n.PdfGeneratedAt, n.SalePrice,
+                n.Request.CourseName, n.Request.Topic, n.Request.LessonDateFrom, n.Request.LessonDateTo,
+                ContentType = n.Request.ContentType.HasValue ? n.Request.ContentType.Value.ToString() : "Legacy"
+            })
+            .ToListAsync(ct);
+        return Ok(notes.Select(n => new
+        {
+            n.Id, n.Title, n.CreatedAt, n.PdfGeneratedAt, n.SalePrice, n.CourseName, n.ContentType,
+            Topic = NoteRequest.DescribeScope(n.Topic, n.LessonDateFrom, n.LessonDateTo)
+        }));
+    }
+
+    [HttpGet("{requestId:guid}/ready-notes/{noteId:guid}/preview")]
+    public async Task<IActionResult> Preview(Guid requestId, Guid noteId, CancellationToken ct)
+    {
+        if (BuyerId is not { } buyer) return Unauthorized();
+        var now = DateTimeOffset.UtcNow;
+        var path = await ReadyNotes
+            .Where(n => n.Id == noteId && n.RequestId == requestId &&
+                OwnedRequests(buyer).Any(r => r.Id == n.RequestId) &&
+                db.StudentVerifications.Any(v => v.UserId == buyer &&
+                    v.Status == VerificationStatus.Approved && (v.ExpiresAt == null || v.ExpiresAt > now) &&
+                    v.UniversityName == n.Request.UniversityName && v.DepartmentName == n.Request.DepartmentName))
+            .Select(n => n.GeneratedPdfBlobPath).SingleOrDefaultAsync(ct);
+        if (path is null) return NotFound();
+        if (!await PreviewSlots.WaitAsync(0, ct))
+            return StatusCode(429, new { message = "Önizleme şu anda yoğun. Biraz sonra tekrar deneyin." });
+        try
+        {
+            await using var source = await storage.OpenReadAsync(path, ct);
+            if (source is null) return NotFound();
+
+            // Storage may return a non-seekable stream. Limit before parsing.
+            using var buffer = new MemoryStream();
+            var chunk = new byte[64 * 1024];
+            while (true)
+            {
+                var read = await source.ReadAsync(chunk.AsMemory(), ct);
+                if (read == 0) break;
+                if (buffer.Length + read > MaxPdfBytes)
+                    return UnprocessableEntity(new { message = "Bu not için önizleme oluşturulamıyor." });
+                buffer.Write(chunk, 0, read);
+            }
+            buffer.Position = 0;
+            using var document = PdfDocument.Open(buffer, ParsingOptions.LenientParsingOff);
+            if (document.IsEncrypted || document.NumberOfPages < 2)
+                return UnprocessableEntity(new { message = "Tek sayfalık veya korumalı notlarda tam içeriği paylaşmamak için önizleme gösterilmez.", pageCount = document.NumberOfPages });
+
+            ct.ThrowIfCancellationRequested();
+            var preview = new PdfDocumentBuilder();
+            // NotMark's generated PDFs start with a cover and a contents page.
+            // Copy one content page, without annotations or the source catalog.
+            preview.AddPage(document, Math.Min(3, document.NumberOfPages),
+                new PdfDocumentBuilder.AddPageOptions { KeepAnnotations = false });
+            var bytes = preview.Build();
+            Response.Headers["X-Note-Page-Count"] = document.NumberOfPages.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Response.Headers["X-Content-Type-Options"] = "nosniff";
+            return File(bytes, "application/pdf");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            logger.LogWarning("Note preview unavailable for {NoteId} ({ExceptionType})", noteId, ex.GetType().Name);
+            return StatusCode(503, new { message = "Önizleme şu anda açılamıyor." });
+        }
+        finally
+        {
+            PreviewSlots.Release();
+        }
+    }
+}

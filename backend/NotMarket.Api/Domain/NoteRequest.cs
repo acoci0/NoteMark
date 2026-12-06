@@ -29,6 +29,16 @@ public sealed class NoteRequest
     [MaxLength(180)]
     public string? Topic { get; set; }
 
+    public DateOnly? LessonDateFrom { get; set; }
+
+    // Inclusive end; null means a one-day request.
+    public DateOnly? LessonDateTo { get; set; }
+
+    public static string DescribeScope(string? topic, DateOnly? from, DateOnly? to) =>
+        from is null ? topic ?? "Belirtilmemiş"
+        : to is null ? $"{from:dd.MM.yyyy} tarihli ders"
+        : $"{from:dd.MM.yyyy} – {to:dd.MM.yyyy} arası tüm ders notları";
+
     /*
      * Kullanıcının istediği içerik biçimi:
      *
