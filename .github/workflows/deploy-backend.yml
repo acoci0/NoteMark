@@ -71,10 +71,10 @@ jobs:
 
       - name: Health check
         run: |
+          base=https://notmarket-api-032467.azurewebsites.net
           for attempt in $(seq 1 18); do
-            if curl --fail --silent --show-error \
-              --max-time 15 \
-              https://notmarket-api-032467.azurewebsites.net/health; then
+            if curl --fail --silent --show-error --max-time 15 "$base/health" &&
+              curl --fail --silent --show-error --max-time 15 "$base/health/note-request-lifecycle"; then
               exit 0
             fi
 

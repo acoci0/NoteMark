@@ -1,3 +1,8 @@
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
+using NotMarket.Api.Data;
+using NotMarket.Api.Domain;
+
 namespace NotMarket.Api.Services;
 
 public sealed class NoteReviewBackgroundService(
@@ -6,65 +11,119 @@ public sealed class NoteReviewBackgroundService(
     ILogger<NoteReviewBackgroundService> logger)
     : BackgroundService
 {
-    protected override async Task ExecuteAsync(
-        CancellationToken stoppingToken)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        logger.LogInformation(
-            "Not AI inceleme arka plan servisi başlatıldı.");
-
-        while (!stoppingToken.IsCancellationRequested)
+        try
         {
-            Guid noteSubmissionId;
-
             try
             {
-                noteSubmissionId =
-                    await queue.DequeueAsync(
-                        stoppingToken);
+                await RecoverAsync(stoppingToken);
             }
-            catch (OperationCanceledException)
-                when (stoppingToken.IsCancellationRequested)
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
-                break;
+                // A temporary DB failure must not kill the queue worker.
+                logger.LogError(ex, "Bekleyen not incelemeleri geri alınamadı.");
             }
 
-            try
+            while (!stoppingToken.IsCancellationRequested)
             {
-                await using var scope =
-                    scopeFactory.CreateAsyncScope();
-
-                var orchestrator =
-                    scope.ServiceProvider
-                        .GetRequiredService<
-                            INoteReviewOrchestrator>();
-
-                logger.LogInformation(
-                    "Not AI incelemesi başladı. NoteSubmissionId: {NoteSubmissionId}",
-                    noteSubmissionId);
-
-                await orchestrator.ReviewAsync(
-                    noteSubmissionId,
-                    stoppingToken);
-
-                logger.LogInformation(
-                    "Not AI incelemesi tamamlandı. NoteSubmissionId: {NoteSubmissionId}",
-                    noteSubmissionId);
-            }
-            catch (OperationCanceledException)
-                when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception exception)
-            {
-                logger.LogError(
-                    exception,
-                    "Not AI incelemesi başarısız oldu. NoteSubmissionId: {NoteSubmissionId}",
-                    noteSubmissionId);
+                var id = await queue.DequeueAsync(stoppingToken);
+                await ProcessAsync(id, recoverInterrupted: false, stoppingToken);
             }
         }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+    }
 
-        logger.LogInformation(
-            "Not AI inceleme arka plan servisi durduruldu.");
+    private async Task RecoverAsync(CancellationToken ct)
+    {
+        List<Guid> ids;
+        await using (var scope = scopeFactory.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            ids = await db.NoteSubmissions.AsNoTracking()
+                .Where(x => x.Status == NoteSubmissionStatus.Uploaded ||
+                            x.Status == NoteSubmissionStatus.AiReview)
+                .OrderBy(x => x.CreatedAt)
+                .Select(x => x.Id)
+                .ToListAsync(ct);
+        }
+
+        // Process the snapshot directly: filling our own bounded channel before
+        // its consumer starts can deadlock when there are more than 100 records.
+        foreach (var id in ids)
+        {
+            ct.ThrowIfCancellationRequested();
+            await ProcessAsync(id, recoverInterrupted: true, ct);
+        }
+    }
+
+    private async Task ProcessAsync(Guid id, bool recoverInterrupted, CancellationToken ct)
+    {
+        try
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+            // Hold a database-session lock while working. A replacement instance
+            // must not reset a note still being reviewed by the old instance.
+            await db.Database.OpenConnectionAsync(ct);
+            var connection = db.Database.GetDbConnection();
+            var locked = false;
+            try
+            {
+                locked = await ExecuteLockAsync(connection, id, acquire: true, ct);
+                if (!locked)
+                    return;
+
+                if (recoverInterrupted)
+                {
+                    await db.NoteSubmissions
+                        .Where(x => x.Id == id && x.Status == NoteSubmissionStatus.AiReview)
+                        .ExecuteUpdateAsync(s => s.SetProperty(
+                            x => x.Status, NoteSubmissionStatus.Uploaded), ct);
+                }
+
+                // The startup scan and the in-memory queue can contain the same item.
+                if (!await db.NoteSubmissions.AsNoTracking()
+                    .AnyAsync(x => x.Id == id && x.Status == NoteSubmissionStatus.Uploaded, ct))
+                    return;
+
+                var orchestrator = scope.ServiceProvider.GetRequiredService<INoteReviewOrchestrator>();
+                await orchestrator.ReviewAsync(id, ct);
+            }
+            finally
+            {
+                try
+                {
+                    if (locked)
+                        await ExecuteLockAsync(connection, id, acquire: false, CancellationToken.None);
+                }
+                finally
+                {
+                    await db.Database.CloseConnectionAsync();
+                }
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError(ex, "Not AI incelemesi başarısız oldu. NoteSubmissionId: {NoteSubmissionId}", id);
+        }
+    }
+
+    private static async Task<bool> ExecuteLockAsync(
+        DbConnection connection, Guid id, bool acquire, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = acquire
+            ? "SELECT pg_try_advisory_lock(hashtextextended(@id, 60517))"
+            : "SELECT pg_advisory_unlock(hashtextextended(@id, 60517))";
+        command.CommandTimeout = 5;
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = "id";
+        parameter.Value = id.ToString("D");
+        command.Parameters.Add(parameter);
+        return await command.ExecuteScalarAsync(ct) is true;
     }
 }

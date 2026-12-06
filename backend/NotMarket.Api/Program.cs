@@ -675,6 +675,11 @@ await using (var scope =
             importResult.UnitsAdded,
             importResult.ProgramsAdded);
     }
+
+    await DbSeeder.SeedDemoIfEnabledAsync(
+        db,
+        builder.Configuration,
+        app.Environment);
 }
 
 app.Run();

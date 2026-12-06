@@ -64,6 +64,23 @@ export default function StudentPurchasesPage() {
     null
   );
 
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+
+  const cancelOrder = async (order: Order) => {
+    if (!window.confirm("Bu siparişi iptal etmek istiyor musunuz?")) return;
+    setCancellingId(order.id);
+    setError("");
+    try {
+      await studentApi.post("/orders/" + order.id + "/cancel");
+      const response = await studentApi.get<Order[]>("/orders");
+      setOrders(response.data);
+    } catch (requestError) {
+      setError(getErrorMessage(requestError, "Sipariş durumu güncellenemedi."));
+    } finally {
+      setCancellingId(null);
+    }
+  };
+
   useEffect(() => {
     const load = async () => {
       try {
@@ -283,6 +300,19 @@ export default function StudentPurchasesPage() {
                       </strong>
                     </div>
                   </div>
+
+                  {order.status === "PendingPayment" && (
+                    <footer className="student-purchase-card__actions">
+                      <button
+                        type="button"
+                        className="secondary-button nm-action"
+                        disabled={cancellingId !== null}
+                        onClick={() => void cancelOrder(order)}
+                      >
+                        {cancellingId === order.id ? "İptal ediliyor..." : "Siparişi İptal Et"}
+                      </button>
+                    </footer>
+                  )}
 
                   {(order.status === "Paid" ||
                     order.status === "Demo") && (

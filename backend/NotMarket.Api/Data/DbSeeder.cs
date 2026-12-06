@@ -47,30 +47,6 @@ public static class DbSeeder
         }
 
         /*
-         * Demo veriler yalnızca development ortamında
-         * veya açıkça etkinleştirildiğinde oluşturulur.
-         */
-        var seedDemoData =
-            environment.IsDevelopment() ||
-            configuration.GetValue<bool>(
-                "DatabaseInitialization:SeedDemoDataOnStartup");
-
-        if (seedDemoData)
-        {
-            var studentExists =
-                await db.Users.AnyAsync(
-                    x => x.Role == UserRole.Student,
-                    cancellationToken);
-
-            if (!studentExists)
-            {
-                await SeedDemoDataAsync(
-                    db,
-                    cancellationToken);
-            }
-        }
-
-        /*
          * Eski doğrulama kayıtlarını mümkün
          * olduğunda yeni canonical akademik
          * kayıtlara bağlar.
@@ -78,6 +54,25 @@ public static class DbSeeder
         await BackfillLegacyVerificationsAsync(
             db,
             cancellationToken);
+    }
+
+    public static async Task SeedDemoIfEnabledAsync(
+        AppDbContext db,
+        IConfiguration configuration,
+        IHostEnvironment environment,
+        CancellationToken cancellationToken = default)
+    {
+        // Demo accounts have fixed credentials and are never used in production.
+        if (!environment.IsDevelopment() ||
+            !configuration.GetValue<bool>("DatabaseInitialization:SeedDemoDataOnStartup"))
+        {
+            return;
+        }
+
+        if (!await db.Users.AnyAsync(x => x.Role == UserRole.Student, cancellationToken))
+        {
+            await SeedDemoDataAsync(db, cancellationToken);
+        }
     }
 
     /*
