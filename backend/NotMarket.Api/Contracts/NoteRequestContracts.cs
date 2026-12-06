@@ -9,7 +9,8 @@ public sealed record CreateNoteRequestRequest(
     int? QuestionCount,
     string? AdditionalNotes,
     DateOnly? LessonDateFrom = null,
-    DateOnly? LessonDateTo = null);
+    DateOnly? LessonDateTo = null,
+    string? Priority = null);
 
 public sealed record NoteRequestResponse(
     Guid Id,
@@ -26,7 +27,11 @@ public sealed record NoteRequestResponse(
     DateTimeOffset CreatedAt,
     string LifecycleStatus,
     DateOnly? LessonDateFrom,
-    DateOnly? LessonDateTo);
+    DateOnly? LessonDateTo,
+    string Priority,
+    DateTimeOffset? ExpiresAt,
+    DateTimeOffset? ExpiredAt,
+    DateTimeOffset? SpotlightUntil);
 
 public sealed record MarketplaceNoteRequestResponse(
     Guid Id,
@@ -44,6 +49,10 @@ public sealed record MarketplaceNoteRequestResponse(
     DateTimeOffset CreatedAt,
     string LifecycleStatus,
     DateOnly? LessonDateFrom,
-    DateOnly? LessonDateTo);
+    DateOnly? LessonDateTo,
+    string Priority,
+    DateTimeOffset? ExpiresAt,
+    DateTimeOffset? ExpiredAt,
+    DateTimeOffset? SpotlightUntil);
 
 public sealed record ChangeNoteRequestLifecycleRequest(string Status);

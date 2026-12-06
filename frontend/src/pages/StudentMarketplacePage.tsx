@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 
 import {
-  useCallback,
   useEffect,
   useState,
   type FormEvent,
@@ -21,9 +20,11 @@ import {
 } from "axios";
 
 import studentApi from "../api/studentClient";
+import { REQUEST_PRIORITY_OPTIONS, NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
 
 import type {
   MarketplaceNoteRequest,
+  NoteRequestPriority,
   StudentNoteSubmissionCreated,
 } from "../types";
 
@@ -79,35 +80,61 @@ export default function StudentMarketplacePage() {
     setSubmitting,
   ] = useState(false);
 
-  const load =
-    useCallback(async () => {
-      setLoading(true);
-      setError("");
-
-      try {
-        const { data } =
-          await studentApi.get<
-            MarketplaceNoteRequest[]
-          >(
-            "/student/note-requests/marketplace"
-          );
-
-        setRequests(data);
-      } catch (requestError) {
-        setError(
-          getErrorMessage(
-            requestError,
-            "Talep panosu yüklenemedi."
-          )
-        );
-      } finally {
-        setLoading(false);
-      }
-    }, []);
+  const [priorityFilter, setPriorityFilter] = useState<NoteRequestPriority | "All">("All");
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    const controller = new AbortController();
+    let loadingNow = false;
+    const load = async (first = false) => {
+      if (loadingNow) return;
+      loadingNow = true;
+      if (first) {
+        setLoading(true);
+        setRequests([]);
+      }
+      try {
+        const { data } = await studentApi.get<MarketplaceNoteRequest[]>("/student/note-requests/marketplace", {
+          signal: controller.signal,
+          params: priorityFilter === "All" ? undefined : { priority: priorityFilter },
+        });
+        if (!controller.signal.aborted) {
+          setRequests(data);
+          setError("");
+        }
+      } catch (requestError) {
+        if (!controller.signal.aborted) setError(getErrorMessage(requestError, "Talep panosu yüklenemedi."));
+      } finally {
+        loadingNow = false;
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    };
+    void load(true);
+    const refresh = () => { if (document.visibilityState === "visible") void load(); };
+    const interval = window.setInterval(refresh, 45_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [priorityFilter]);
+
+  // Remove expired cards from an already-open board at the deadline, independent of polling.
+  const [boardTime, setBoardTime] = useState(Date.now);
+  useEffect(() => {
+    const now = Date.now();
+    const next = requests.reduce((earliest, request) => {
+      const deadline = request.expiresAt ? Date.parse(request.expiresAt) : Number.NaN;
+      return deadline > now ? Math.min(earliest, deadline) : earliest;
+    }, Number.POSITIVE_INFINITY);
+    if (!Number.isFinite(next)) return;
+    const timeout = window.setTimeout(() => setBoardTime(Date.now()), Math.min(next - now, 2_147_483_647));
+    return () => window.clearTimeout(timeout);
+  }, [requests, boardTime]);
+  const currentTime = Math.max(boardTime, Date.now());
+  const activeRequests = requests.filter((request) =>
+    (priorityFilter === "All" || (request.priority ?? "Normal") === priorityFilter) &&
+    (!request.expiresAt || Date.parse(request.expiresAt) > currentTime));
 
   // NOTMARK_UNIFIED_NOTIFICATIONS_V17
   // 5 sn görünür + 1,4 sn kaybolma.
@@ -269,7 +296,7 @@ export default function StudentMarketplacePage() {
 
             {!loading && (
               <span className="marketplace-request-count">
-                {requests.length} talep
+                {activeRequests.length} talep
               </span>
             )}
           </div>
@@ -283,6 +310,12 @@ export default function StudentMarketplacePage() {
         </div>
 
       </header>
+
+      <div className="request-priority-filter" role="group" aria-label="Talepleri önceliğe göre filtrele">
+        {([{ value: "All", label: "Tümü" }, ...[...REQUEST_PRIORITY_OPTIONS].reverse()] as const).map((option) =>
+          <button key={option.value} type="button" aria-pressed={priorityFilter === option.value}
+            onClick={() => setPriorityFilter(option.value)}>{option.label}</button>)}
+      </div>
 
       {error && (
         <div
@@ -308,12 +341,12 @@ export default function StudentMarketplacePage() {
         </div>
       )}
 
-      {requests.length === 0 ? (
+      {loading ? <p role="status">Talepler yükleniyor…</p> : activeRequests.length === 0 ? (
         <section className="marketplace-empty">
           <LayoutGrid size={30} />
 
           <h2>
-            Şu anda uygun talep yok
+            {priorityFilter === "All" ? "Şu anda uygun talep yok" : "Bu öncelikte açık talep yok"}
           </h2>
 
           <p>
@@ -325,10 +358,11 @@ export default function StudentMarketplacePage() {
         </section>
       ) : (
         <section className="marketplace-grid">
-          {requests.map(
+          {activeRequests.map(
             (request) => (
               <article
-                className="marketplace-card"
+                className={`marketplace-card${request.spotlightUntil && Date.parse(request.spotlightUntil) > currentTime
+                  ? " marketplace-card--spotlight" : ""}`}
                 key={request.id}
               >
                 <div className="marketplace-card__header">
@@ -364,6 +398,8 @@ export default function StudentMarketplacePage() {
                 </div>
 
                 <div className="marketplace-card__academic">
+                  <NoteRequestPriorityBadge priority={request.priority} />
+                  {request.expiresAt && <span>Son gün: {new Date(request.expiresAt).toLocaleDateString("tr-TR")}</span>}
                   <span>
                     {
                       request.universityName

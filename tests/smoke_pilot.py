@@ -1,7 +1,7 @@
 import urllib.request as u, urllib.error, urllib.parse, json, datetime, os, time, secrets, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-import subprocess, tempfile, socket, sys, re, zlib
+import subprocess, tempfile, socket, sys, re, zlib, uuid
 
 def api(path, data=None, token=None, form=None, ok=(200,201,202,204), method=None):
     h={}
@@ -100,6 +100,13 @@ def run():
         port=listener.getsockname()[1]
     base=f'http://127.0.0.1:{port}'
     db_port=int(os.environ.get('NOTMARK_QA_DB_PORT','55432'))
+    def sql(statement, **params):
+        args=['psql','-h','127.0.0.1','-p',str(db_port),'-U','postgres','-d','notmark_regression',
+              '-X','-At','-v','ON_ERROR_STOP=1']
+        for k,v in params.items():
+            args.extend(['-v', f'{k}={uuid.UUID(v)}'])
+        return subprocess.check_output(args,input=statement, text=True,
+            env=dict(os.environ,PGPASSWORD='notmark-ci-local-only'),timeout=10).strip()
     admin_email='admin@example.invalid'
     admin_password=secrets.token_hex(20)
     workers=[]
@@ -170,7 +177,7 @@ def run():
             seller,_=student('Seller')
             buyer,verification=student('Buyer')
             rq=api('/api/student/note-requests',dict(verificationId=verification,classLevel=2,courseName='Analiz',
-                topic='İşaretler ve Ölçüm',contentType='NoteOnly'),buyer)
+                topic='İşaretler ve Ölçüm',contentType='NoteOnly',priority='Urgent'),buyer)
             assert any(x['id']==rq['id'] for x in api('/api/student/note-requests/marketplace',token=seller))
             request_path='/api/student/note-requests'
             dated=dict(verificationId=verification,classLevel=2,courseName='Analiz',contentType='NoteOnly')
@@ -195,6 +202,36 @@ def run():
             api(request_path,dict(dated,lessonDateFrom='2026-02-30'),buyer,ok=(400,))
             api(request_path,dated,buyer,ok=(400,))
             print('PASS: topic, single lesson date and inclusive date range; invalid scopes rejected')
+            priority=api(request_path,dict(dated,topic='Öncelik QA',priority='Priority'),buyer)
+            normal=api(request_path,dict(dated,topic='Normal QA',priority='Normal'),buyer)
+            paused=api(request_path,dict(dated,topic='Bekleyen QA',priority='Urgent'),buyer)
+            assert api(request_path+'/'+paused['id']+'/lifecycle',dict(status='Paused'),buyer,method='PUT')['lifecycleStatus']=='Paused'
+            board=api(request_path+'/marketplace',token=seller)
+            order_ids=[r['id'] for r in board]
+            assert order_ids.index(priority['id']) < order_ids.index(rq['id']) < order_ids.index(normal['id'])
+            assert priority['spotlightUntil'] and normal['spotlightUntil'] is None and rq['spotlightUntil'] is None
+            tiers=[(normal,'Normal',14,90,140),(rq,'Urgent',7,112.5,175),(priority,'Priority',3,135,210)]
+            for req,tier,days,minimum,maximum in tiers:
+                assert req['priority']==tier
+                assert (req['suggestedMinPrice'],req['suggestedMaxPrice'])==(minimum,maximum)
+                expires=datetime.datetime.fromisoformat(req['expiresAt'])
+                start_date=datetime.datetime.fromisoformat(req['createdAt'])
+                assert (expires-start_date).total_seconds()==days*86400
+                quote=api(request_path+'/quote?contentType=NoteOnly&priority='+tier,token=buyer)
+                assert (quote['min'],quote['max'],quote['durationDays'])==(minimum,maximum,days)
+                filtered=api(request_path+'/marketplace?priority='+tier,token=seller)
+                assert any(x['id']==req['id'] for x in filtered) and all(x['priority']==tier for x in filtered)
+            assert priority['spotlightUntil'] == priority['expiresAt']
+            sql("""UPDATE "NoteRequests" SET "CreatedAt"=now()-interval '49 hours',
+                        "ExpiresAt"=now()+interval '23 hours' WHERE "Id"=:'id'::uuid;""", id=priority['id'])
+            at_49h=api(request_path+'/marketplace',token=seller)[0]
+            assert at_49h['id']==priority['id'] and at_49h['spotlightUntil']==at_49h['expiresAt']
+            assert datetime.datetime.fromisoformat(at_49h['spotlightUntil']) > datetime.datetime.now(datetime.timezone.utc)
+            assert api(request_path+'/quote?contentType=StudyQuestions&questionCount=20&priority=Priority',token=buyer)['min']==162
+            api(request_path+'/quote?contentType=NoteOnly',ok=(401,))
+            api(request_path+'/marketplace?priority=bad',token=seller,ok=(400,))
+            api(request_path,dict(dated,topic='Bozuk QA',priority='bad'),buyer,ok=(400,))
+            print('PASS: priority quotes, durations, matching seller filters and board order')
             progress_path=request_path+'/progress?requestId='+rq['id']
             ready_path=request_path+'/'+rq['id']+'/ready-notes'
             def progress():
@@ -285,6 +322,36 @@ def run():
             api(order_path+'/download',token=buyer,ok=(403,))
             second=api('/api/orders',dict(noteSubmissionId=note['id']),buyer)
             assert second['status']=='PendingPayment' and second['id']!=order['id']
+            from decimal import Decimal
+            amounts=sql("""SELECT "GrossAmount","PlatformCommissionAmount","SellerEarningAmount" FROM "Orders" WHERE "Id" = :'id'::uuid;""",id=second['id'])
+            gross,commission,seller_share=map(Decimal,amounts.split('|'))
+            assert gross==Decimal('112.50') and commission==Decimal('22.50') and seller_share==Decimal('90.00')
+            # Move only fresh QA rows behind the clock. This test never touches a non-local database.
+            sql("""UPDATE "NoteRequests" SET "CreatedAt"=now()-interval '20 days',
+                    "ExpiresAt"=now()-interval '2 seconds' WHERE "Id" IN (:'a'::uuid,:'b'::uuid,:'c'::uuid,:'d'::uuid);""",
+                a=priority['id'],b=normal['id'],c=paused['id'],d=rq['id'])
+            after=[r['id'] for r in api(request_path+'/marketplace',token=seller)]
+            assert not any(r['id'] in after for r in (priority,normal,paused,rq))
+            api(submit,token=seller,form=dict(fields,RequestId=priority['id']),ok=(409,))
+            # Restart to exercise startup catch-up independently of owner GETs.
+            workers[-1].terminate()
+            workers[-1].wait(timeout=10)
+            start()
+            def closed_in_db():
+                return sql("""SELECT count(*) FROM "NoteRequests" WHERE "Id" IN (:'a'::uuid,:'b'::uuid,:'c'::uuid,:'d'::uuid)
+                    AND "LifecycleStatus"='Closed' AND "ExpiredAt"="ExpiresAt";""",
+                    a=priority['id'],b=normal['id'],c=paused['id'],d=rq['id'])=='4'
+            wait_for(closed_in_db,'Expiry worker did not close due requests',seconds=12)
+            api(request_path+'/'+paused['id']+'/lifecycle',dict(status='Active'),buyer,method='PUT',ok=(409,))
+            for _ in range(2):
+                events=api(request_path+'/progress/updates',token=buyer)
+                for item in (priority,normal,paused,rq):
+                    assert sum(e['requestId']==item['id'] and e['kind']=='Expired' for e in events)==1
+            assert not any(e['kind']=='Expired' for e in api(request_path+'/progress/updates',token=seller))
+            assert api(request_path+'/'+paused['id'],token=buyer)['lifecycleStatus']=='Closed'
+            assert api('/api/orders/'+second['id'],token=buyer)['status']=='PendingPayment'
+            assert api(ready_path,token=buyer)[0]['id']==note['id']
+            print('PASS: 20/80 revenue unchanged, deadlines hide requests and close once, orders survive')
             print('PASS: PDF generation and buyer-only unpaid cancellation; reorder succeeds')
             print('PASS: clean startup, catalog, student verification, valid/truncated PDF, access, interrupted review recovery')
         finally:

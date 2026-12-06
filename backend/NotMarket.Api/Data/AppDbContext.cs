@@ -414,12 +414,21 @@ public sealed class AppDbContext(
             .IsRequired()
             .HasDefaultValue(NoteRequestLifecycle.Active);
 
+        noteRequest.Property(x => x.Priority).HasDefaultValue(NoteRequestPriority.Normal);
         noteRequest.HasIndex(x => new { x.BuyerId, x.LifecycleStatus });
+        noteRequest.HasIndex(x => x.ExpiresAt)
+            .HasFilter(""" "ExpiresAt" IS NOT NULL AND "LifecycleStatus" IN ('Active', 'Paused') """);
 
         noteRequest.ToTable(
             "NoteRequests",
             table =>
             {
+                table.HasCheckConstraint("CK_NoteRequests_Priority", """ "Priority" IN (0, 1, 2) """);
+                table.HasCheckConstraint("CK_NoteRequests_Expiry", """
+                    ("ExpiresAt" IS NULL OR "ExpiresAt" > "CreatedAt") AND
+                    ("ExpiredAt" IS NULL OR ("ExpiresAt" IS NOT NULL AND "ExpiredAt" = "ExpiresAt" AND "LifecycleStatus" IN ('Closed', 'Deleted')))
+                    """);
+
                 table.HasCheckConstraint("CK_NoteRequests_LessonDateScope",
                     """("LessonDateFrom" IS NULL AND "LessonDateTo" IS NULL) OR ("LessonDateFrom" IS NOT NULL AND "Topic" IS NULL AND ("LessonDateTo" IS NULL OR "LessonDateTo" > "LessonDateFrom"))""");
 

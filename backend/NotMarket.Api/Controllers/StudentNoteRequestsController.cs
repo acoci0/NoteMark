@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using NotMarket.Api.Contracts;
 using NotMarket.Api.Data;
 using NotMarket.Api.Domain;
+using NotMarket.Api.Services;
 
 namespace NotMarket.Api.Controllers;
 
@@ -41,7 +42,7 @@ public sealed class StudentNoteRequestsController(
             IReadOnlyList<
                 MarketplaceNoteRequestResponse>>>
         GetMarketplace(
-            CancellationToken cancellationToken)
+            [FromQuery] string? priority, CancellationToken cancellationToken)
     {
         var sellerId =
             GetUserId();
@@ -59,69 +60,24 @@ public sealed class StudentNoteRequestsController(
          * onaylanmış akademik yetkileri
          * marketplace görünürlüğü sağlar.
          */
-        var scopes =
-            await db.StudentVerifications
-                .AsNoTracking()
-                .Where(
-                    x =>
-                        x.UserId ==
-                            sellerId.Value &&
-                        x.Status ==
-                            VerificationStatus.Approved &&
-                        (
-                            x.ExpiresAt == null ||
-                            x.ExpiresAt > now
-                        ))
-                .Select(
-                    x => new
-                    {
-                        x.UniversityName,
-                        x.DepartmentName
-                    })
-                .Distinct()
-                .ToListAsync(
-                    cancellationToken);
+        if (!NoteRequestPriorityPolicy.TryParse(priority, out var tier))
+            return BadRequest(new { message = "Geçersiz talep önceliği filtresi." });
 
-        if (scopes.Count == 0)
-        {
-            return Ok(
-                Array.Empty<
-                    MarketplaceNoteRequestResponse>());
-        }
-
-        /*
-         * Eski legacy talepler yerine yalnızca
-         * yeni yapılandırılmış talepler panoda
-         * gösterilir.
-         */
-        var candidateRequests =
-            await db.NoteRequests
-                .AsNoTracking()
-                .Where(
-                    x =>
-                        x.BuyerId !=
-                            sellerId.Value &&
-                        x.LifecycleStatus == NoteRequestLifecycle.Active &&
-                        (x.Topic != null || x.LessonDateFrom != null) &&
-                        x.ContentType != null)
-                .OrderByDescending(
-                    x => x.CreatedAt)
-                .Take(200)
-                .ToListAsync(
-                    cancellationToken);
-
-        var matchingRequests =
-            candidateRequests
-                .Where(
-                    request =>
-                        scopes.Any(
-                            scope =>
-                                scope.UniversityName ==
-                                    request.UniversityName &&
-                                scope.DepartmentName ==
-                                    request.DepartmentName))
-                .Take(100)
-                .ToList();
+        var matchingRequests = await db.NoteRequests.AsNoTracking()
+            .Where(request => request.BuyerId != sellerId.Value &&
+                request.LifecycleStatus == NoteRequestLifecycle.Active &&
+                (priority == null || request.Priority == tier) &&
+                (request.ExpiresAt == null || request.ExpiresAt > now) &&
+                (request.Topic != null || request.LessonDateFrom != null) &&
+                request.ContentType != null &&
+                db.StudentVerifications.Any(v => v.UserId == sellerId.Value &&
+                    v.Status == VerificationStatus.Approved &&
+                    (v.ExpiresAt == null || v.ExpiresAt > now) &&
+                    v.UniversityName == request.UniversityName &&
+                    v.DepartmentName == request.DepartmentName))
+            .OrderByDescending(r => r.Priority)
+            .ThenByDescending(r => r.CreatedAt).ThenBy(r => r.Id).Take(100)
+            .ToListAsync(cancellationToken);
 
         var requestIds =
             matchingRequests
@@ -189,7 +145,8 @@ public sealed class StudentNoteRequestsController(
                             request.CreatedAt,
                             request.LifecycleStatus,
                             request.LessonDateFrom,
-                            request.LessonDateTo))
+                            request.LessonDateTo,
+                            request.Priority.ToString(), request.ExpiresAt, request.ExpiredAt, SpotlightUntil(request)))
                 .ToArray();
 
         return Ok(response);
@@ -224,6 +181,7 @@ public sealed class StudentNoteRequestsController(
             return BadRequest(new { message = "Geçersiz talep filtresi." });
         }
 
+        await NoteRequestExpiry.CloseDueAsync(db, DateTimeOffset.UtcNow, cancellationToken, buyerId.Value);
         var query = db.NoteRequests
             .AsNoTracking()
             .Where(x => x.BuyerId == buyerId.Value &&
@@ -275,6 +233,8 @@ public sealed class StudentNoteRequestsController(
             return Unauthorized();
         }
 
+        await NoteRequestExpiry.CloseDueAsync(db, DateTimeOffset.UtcNow, cancellationToken, buyerId.Value);
+
         var request =
             await db.NoteRequests
                 .AsNoTracking()
@@ -322,6 +282,7 @@ public sealed class StudentNoteRequestsController(
             return BadRequest(new { message = "Geçersiz talep durumu." });
         }
 
+        await NoteRequestExpiry.CloseDueAsync(db, DateTimeOffset.UtcNow, cancellationToken, buyerId.Value);
         var current = await db.NoteRequests.AsNoTracking()
             .Where(x => x.Id == requestId && x.BuyerId == buyerId.Value &&
                         x.LifecycleStatus != NoteRequestLifecycle.Deleted)
@@ -340,9 +301,10 @@ public sealed class StudentNoteRequestsController(
         if (!allowed)
             return Conflict(new { message = "Bu durum geçişine izin verilmiyor. Listeyi yenileyin." });
 
+        var now = DateTimeOffset.UtcNow;
         var affected = await db.NoteRequests
             .Where(x => x.Id == requestId && x.BuyerId == buyerId.Value &&
-                        x.LifecycleStatus == current)
+                        x.LifecycleStatus == current && (x.ExpiresAt == null || x.ExpiresAt > now))
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(x => x.LifecycleStatus, target!), cancellationToken);
 
@@ -600,11 +562,11 @@ public sealed class StudentNoteRequestsController(
                 });
         }
 
-        var priceRange =
-            CalculatePrice(
-                contentType,
-                questionCount);
+        if (!NoteRequestPriorityPolicy.TryParse(request.Priority, out var priority))
+            return BadRequest(new { message = "Geçersiz talep önceliği." });
 
+        var policy = NoteRequestPriorityPolicy.For(priority);
+        var priceRange = CalculatePrice(contentType, questionCount, priority);
         /*
          * CriteriaJson, mevcut AI değerlendirme
          * pipeline'ıyla geriye dönük uyumluluk
@@ -667,6 +629,8 @@ public sealed class StudentNoteRequestsController(
                 SuggestedMaxPrice =
                     priceRange.Max,
 
+                Priority = priority,
+                ExpiresAt = now.AddDays(policy.Days),
                 CreatedAt =
                     now
             };
@@ -691,63 +655,43 @@ public sealed class StudentNoteRequestsController(
             response);
     }
 
-    private static (
-        decimal Min,
-        decimal Max)
-        CalculatePrice(
-            NoteRequestContentType contentType,
-            int? questionCount)
+    [HttpGet("quote")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public IActionResult Quote([FromQuery] string contentType, [FromQuery] int? questionCount,
+        [FromQuery] string? priority)
     {
-        if (
-            contentType ==
-            NoteRequestContentType.NoteOnly
-        )
-        {
-            return (
-                90m,
-                140m);
-        }
+        if (GetUserId() is null) return Unauthorized();
+        if (!Enum.TryParse<NoteRequestContentType>(contentType, true, out var type) || !Enum.IsDefined(type) ||
+            (type == NoteRequestContentType.StudyQuestions
+                ? !questionCount.HasValue || !AllowedQuestionCounts.Contains(questionCount.Value)
+                : questionCount.HasValue) ||
+            !NoteRequestPriorityPolicy.TryParse(priority, out var tier))
+            return BadRequest(new { message = "Geçersiz fiyatlandırma seçimi." });
 
-        if (
-            contentType ==
-            NoteRequestContentType
-                .DetailedSummary
-        )
-        {
-            return (
-                100m,
-                150m);
-        }
-
-        var multiplier =
-            questionCount switch
-            {
-                10 => 1.00m,
-                15 => 1.10m,
-                20 => 1.20m,
-                25 => 1.30m,
-                30 => 1.40m,
-
-                _ =>
-                    throw new
-                        InvalidOperationException(
-                            "Geçersiz soru sayısı.")
-            };
-
-        return (
-            decimal.Round(
-                90m * multiplier,
-                2,
-                MidpointRounding
-                    .AwayFromZero),
-
-            decimal.Round(
-                140m * multiplier,
-                2,
-                MidpointRounding
-                    .AwayFromZero)
-        );
+        var price = CalculatePrice(type, questionCount, tier);
+        var policy = NoteRequestPriorityPolicy.For(tier);
+        return Ok(new { price.Min, price.Max, policy.Multiplier, durationDays = policy.Days });
     }
+
+    private static (decimal Min, decimal Max) CalculatePrice(
+        NoteRequestContentType type, int? questionCount, NoteRequestPriority priority)
+    {
+        var priorityMultiplier = NoteRequestPriorityPolicy.For(priority).Multiplier;
+        var (baseMin, baseMax) = type == NoteRequestContentType.DetailedSummary ? (100m, 150m) : (90m, 140m);
+        var questionMultiplier = type != NoteRequestContentType.StudyQuestions ? 1m : questionCount switch
+        {
+            10 => 1m, 15 => 1.10m, 20 => 1.20m, 25 => 1.30m, 30 => 1.40m,
+            _ => throw new InvalidOperationException("Geçersiz soru sayısı.")
+        };
+        return (
+            decimal.Round(baseMin * questionMultiplier * priorityMultiplier, 2, MidpointRounding.AwayFromZero),
+            decimal.Round(baseMax * questionMultiplier * priorityMultiplier, 2, MidpointRounding.AwayFromZero));
+    }
+
+    private static DateTimeOffset? SpotlightUntil(NoteRequest request) =>
+        request.Priority == NoteRequestPriority.Priority
+            ? request.ExpiresAt
+            : null;
 
     private static NoteRequestResponse
         MapResponse(
@@ -770,7 +714,7 @@ public sealed class StudentNoteRequestsController(
             request.CreatedAt,
             request.LifecycleStatus,
             request.LessonDateFrom,
-            request.LessonDateTo);
+            request.LessonDateTo, request.Priority.ToString(), request.ExpiresAt, request.ExpiredAt, SpotlightUntil(request));
     }
 
     private Guid? GetUserId()

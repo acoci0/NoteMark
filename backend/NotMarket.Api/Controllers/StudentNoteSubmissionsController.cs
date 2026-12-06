@@ -483,7 +483,7 @@ public sealed class StudentNoteSubmissionsController(
             });
         }
 
-        if (noteRequest.LifecycleStatus != NoteRequestLifecycle.Active)
+        if (noteRequest.LifecycleStatus != NoteRequestLifecycle.Active || noteRequest.ExpiresAt <= DateTimeOffset.UtcNow)
         {
             return Conflict(new
             {
@@ -602,10 +602,12 @@ public sealed class StudentNoteSubmissionsController(
                 upload.Document,
                 cancellationToken);
 
-        // Request may have been paused while the document was uploading.
+        // Re-check against the deadline after the upload, even when the expiry worker is asleep.
+        var deadlineCheck = DateTimeOffset.UtcNow;
         var stillActive = await db.NoteRequests.AsNoTracking()
             .AnyAsync(x => x.Id == noteRequest.Id &&
-                           x.LifecycleStatus == NoteRequestLifecycle.Active,
+                           x.LifecycleStatus == NoteRequestLifecycle.Active &&
+                           (x.ExpiresAt == null || x.ExpiresAt > deadlineCheck),
                       cancellationToken);
         if (!stillActive)
         {
