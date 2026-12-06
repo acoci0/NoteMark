@@ -86,6 +86,9 @@ public sealed class OpenAiNoteReviewService(
                     - courseMatch: İçeriğin belirtilen dersle eşleşmesi.
                     - departmentMatch: İçeriğin belirtilen bölümle akademik uyumu.
                     - contentCompleteness: İçeriğin bütünlüğü, kapsamı ve kullanılabilirliği.
+                    Talep ders tarihine göre açılmışsa lessonDateFrom ve varsa lessonDateTo istenen
+                    ders günlerini belirtir, yükleme tarihini değil. Aralık iki uç dahil değerlendirilir.
+                    Belgede tarih kapsamı doğrulanamıyorsa bunu bulguda belirt; ders tarihi uydurma.
                     - originalityAndReliability: İçeriğin özgünlük ve akademik güvenilirliği.
                     - confidenceScore: Değerlendirmenin güven seviyesi.
 

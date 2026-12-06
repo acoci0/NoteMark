@@ -27,6 +27,7 @@ import studentApi from "../api/studentClient";
 import type {
   MarketplaceNoteRequest,
   StudentNoteSubmission,
+  StudentRequestUpdate,
   StudentVerificationItem,
 } from "../types";
 
@@ -115,7 +116,8 @@ function readStoredIds(key: string): Set<string> {
 function buildNotifications(
   requests: MarketplaceNoteRequest[],
   submissions: StudentNoteSubmission[],
-  verifications: StudentVerificationItem[]
+  verifications: StudentVerificationItem[],
+  progress: StudentRequestUpdate[]
 ): StudentNotification[] {
   const notifications: StudentNotification[] = [];
 
@@ -145,6 +147,18 @@ function buildNotifications(
         `${request.universityName} / ${request.departmentName}`,
       createdAt: request.createdAt,
       targetPath: "/student/marketplace",
+    });
+  }
+
+  for (const item of progress) {
+    if (!isRecent(item.createdAt)) continue;
+    const ready = item.kind === "Ready";
+    notifications.push({
+      id: `owned-request:${item.id}:${item.kind}`, kind: "request", level: ready ? "success" : "info",
+      title: ready ? "Talebiniz için not hazır" : "Talebinize not gönderildi",
+      message: [item.courseName, item.topic].filter(Boolean).join(" · "),
+      createdAt: item.createdAt,
+      targetPath: `/student/note-requests?talep=${encodeURIComponent(item.requestId)}`,
     });
   }
 
@@ -334,6 +348,11 @@ export default function StudentNotificationCenter({
           "/student/verifications",
           options
         ),
+
+        studentApi.get<StudentRequestUpdate[]>(
+          "/student/note-requests/progress/updates",
+          options
+        ),
       ]);
 
       if (
@@ -347,7 +366,7 @@ export default function StudentNotificationCenter({
         (result) => result.status === "fulfilled"
       ).length;
 
-      setError(successful !== 3);
+      setError(successful !== results.length);
 
       const requests =
         results[0].status === "fulfilled" &&
@@ -367,12 +386,19 @@ export default function StudentNotificationCenter({
           ? results[2].value.data
           : [];
 
+      const progress =
+        results[3].status === "fulfilled" &&
+        Array.isArray(results[3].value.data)
+          ? results[3].value.data
+          : [];
+
       if (successful > 0) {
         setItems(
           buildNotifications(
             requests,
             submissions,
-            verifications
+            verifications,
+            progress
           )
         );
       }

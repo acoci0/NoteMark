@@ -4,10 +4,12 @@ public sealed record CreateNoteRequestRequest(
     Guid VerificationId,
     int ClassLevel,
     string CourseName,
-    string Topic,
+    string? Topic,
     string ContentType,
     int? QuestionCount,
-    string? AdditionalNotes);
+    string? AdditionalNotes,
+    DateOnly? LessonDateFrom = null,
+    DateOnly? LessonDateTo = null);
 
 public sealed record NoteRequestResponse(
     Guid Id,
@@ -22,7 +24,9 @@ public sealed record NoteRequestResponse(
     decimal SuggestedMinPrice,
     decimal SuggestedMaxPrice,
     DateTimeOffset CreatedAt,
-    string LifecycleStatus);
+    string LifecycleStatus,
+    DateOnly? LessonDateFrom,
+    DateOnly? LessonDateTo);
 
 public sealed record MarketplaceNoteRequestResponse(
     Guid Id,
@@ -38,6 +42,8 @@ public sealed record MarketplaceNoteRequestResponse(
     decimal SuggestedMaxPrice,
     bool HasActiveSubmission,
     DateTimeOffset CreatedAt,
-    string LifecycleStatus);
+    string LifecycleStatus,
+    DateOnly? LessonDateFrom,
+    DateOnly? LessonDateTo);
 
 public sealed record ChangeNoteRequestLifecycleRequest(string Status);

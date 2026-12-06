@@ -1,7 +1,7 @@
 import urllib.request as u, urllib.error, urllib.parse, json, datetime, os, time, secrets, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-import subprocess, tempfile, socket, sys
+import subprocess, tempfile, socket, sys, re, zlib
 
 def api(path, data=None, token=None, form=None, ok=(200,201,202,204), method=None):
     h={}
@@ -20,13 +20,20 @@ def api(path, data=None, token=None, form=None, ok=(200,201,202,204), method=Non
     assert status in ok,(path,status,raw[:700])
     if raw and raw[:1] in (b'{',b'['): raw=json.loads(raw)
     return raw
-def pdf(label="source"):
-    stream=f'BT /F1 18 Tf 72 720 Td (NotMark synthetic QA - {label}) Tj ET'.encode()
-    objs=[b'<< /Type /Catalog /Pages 2 0 R >>',b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',b'<< /Length '+str(len(stream)).encode()+b' >>\nstream\n'+stream+b'\nendstream',b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+def pdf(label="source", pages=1):
+    kids=" ".join(f"{4+2*i} 0 R" for i in range(pages))
+    objs=[b'<< /Type /Catalog /Pages 2 0 R >>',
+          f'<< /Type /Pages /Kids [{kids}] /Count {pages} >>'.encode(),
+          b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+    for i in range(pages):
+        stream=f'BT /F1 18 Tf 72 720 Td (NotMark synthetic QA - {label} page {i+1}) Tj ET'.encode()
+        objs.extend([f'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {5+2*i} 0 R >>'.encode(),
+            b'<< /Length '+str(len(stream)).encode()+b' >>\nstream\n'+stream+b'\nendstream'])
     b=b'%PDF-1.4\n'; offsets=[]
     for i,o in enumerate(objs,1):
         offsets.append(len(b)); b+=f'{i} 0 obj\n'.encode()+o+b'\nendobj\n'
-    x=len(b); b+=b'xref\n0 6\n0000000000 65535 f \n'+b''.join(f'{n:010} 00000 n \n'.encode() for n in offsets)+f'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n'.encode()
+    n=len(objs)+1
+    x=len(b); b+=f'xref\n0 {n}\n0000000000 65535 f \n'.encode()+b''.join(f'{k:010} 00000 n \n'.encode() for k in offsets)+f'trailer\n<< /Size {n} /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n'.encode()
     return b
 review_started = threading.Event()
 release_review = threading.Event()
@@ -101,12 +108,17 @@ def run():
         # Only a disposable local Postgres service is supported. Never read
         # deployment connection strings or API keys for these tests.
         compiler = os.environ.get('NOTMARK_QA_TECTONIC')
-        if not compiler:
+        fixture_mode = not compiler
+        fail_marker = Path(work)/"fail-pdf"
+        single_page_marker = Path(work)/"single-page-pdf"
+        if fixture_mode:
             # CI uses a deterministic fixture; locally the same test can run
             # against an installed Tectonic by setting NOTMARK_QA_TECTONIC.
             fixture = Path(work)/'tectonic-fixture'
             fixture.write_text(f"#!{sys.executable}\nimport pathlib, sys\n"
-                               f"pathlib.Path(sys.argv[-1]).with_suffix('.pdf').write_bytes({pdf('compiler-output')!r})\n")
+                               f"if pathlib.Path({str(fail_marker)!r}).exists(): sys.exit(1)\n"
+                               f"content = {pdf('compiler-output',1)!r} if pathlib.Path({str(single_page_marker)!r}).exists() else {pdf('compiler-output',3)!r}\n"
+                               f"pathlib.Path(sys.argv[-1]).with_suffix('.pdf').write_bytes(content)\n")
             fixture.chmod(0o700)
             compiler = str(fixture)
         env=dict(os.environ,
@@ -160,6 +172,39 @@ def run():
             rq=api('/api/student/note-requests',dict(verificationId=verification,classLevel=2,courseName='Analiz',
                 topic='İşaretler ve Ölçüm',contentType='NoteOnly'),buyer)
             assert any(x['id']==rq['id'] for x in api('/api/student/note-requests/marketplace',token=seller))
+            request_path='/api/student/note-requests'
+            dated=dict(verificationId=verification,classLevel=2,courseName='Analiz',contentType='NoteOnly')
+            single=api(request_path,dict(dated,lessonDateFrom='2026-10-05'),buyer)
+            date_range=api(request_path,dict(dated,lessonDateFrom='2026-10-05',lessonDateTo='2026-10-09'),buyer)
+            assert single['lessonDateFrom']=='2026-10-05' and single['lessonDateTo'] is None
+            assert date_range['lessonDateTo']=='2026-10-09' and '05.10.2026' in date_range['topic'] and '09.10.2026' in date_range['topic']
+            stored_range=api(request_path+'/'+date_range['id'],token=buyer)
+            for key in ('id','courseName','topic','lessonDateFrom','lessonDateTo','contentType','lifecycleStatus'):
+                assert stored_range[key]==date_range[key], key
+            # The create response uses .NET ticks, while Postgres stores microseconds.
+            created=datetime.datetime.fromisoformat(date_range['createdAt'])
+            stored=datetime.datetime.fromisoformat(stored_range['createdAt'])
+            assert abs((created-stored).total_seconds()) < 0.001
+            board=api(request_path+'/marketplace',token=seller)
+            assert {single['id'],date_range['id']}.issubset({r['id'] for r in board})
+            assert next(r for r in board if r['id']==date_range['id'])['topic']==date_range['topic']
+            api(request_path,dict(dated,topic='Analiz',lessonDateFrom='2026-10-05'),buyer,ok=(400,))
+            api(request_path,dict(dated,lessonDateTo='2026-10-09'),buyer,ok=(400,))
+            api(request_path,dict(dated,lessonDateFrom='2026-10-09',lessonDateTo='2026-10-05'),buyer,ok=(400,))
+            api(request_path,dict(dated,lessonDateFrom='2026-10-05',lessonDateTo='2026-10-05'),buyer,ok=(400,))
+            api(request_path,dict(dated,lessonDateFrom='2026-02-30'),buyer,ok=(400,))
+            api(request_path,dated,buyer,ok=(400,))
+            print('PASS: topic, single lesson date and inclusive date range; invalid scopes rejected')
+            progress_path=request_path+'/progress?requestId='+rq['id']
+            ready_path=request_path+'/'+rq['id']+'/ready-notes'
+            def progress():
+                return api(progress_path,token=buyer)[0]
+            def updates(user=buyer):
+                return [e['kind'] for e in api(request_path+'/progress/updates',token=user) if e['requestId']==rq['id']]
+            assert progress()['stage']=='Waiting'
+            assert api(ready_path,token=buyer)==[] and updates()==[]
+            api(progress_path,token=seller,ok=(404,))
+            api(ready_path,token=seller,ok=(404,))
             submit='/api/student/note-submissions'
             fields=dict(RequestId=rq['id'],Title='İşaretler ve Ölçüm',Document=pdf('course-notes'))
             api(submit,token=seller,form=dict(fields,Document=fields['Document'][:61]),ok=(400,))
@@ -169,6 +214,10 @@ def run():
             detail=submit+'/'+note['id']
             assert api(detail,token=seller)['status']=='AiReview'
             api(detail,token=buyer,ok=(404,))
+            preview_path=ready_path+'/'+note['id']+'/preview'
+            assert progress()['stage']=='Reviewing' and updates()==['Uploaded']
+            assert updates(seller)==[]
+            api(preview_path,token=buyer,ok=(404,))
             # Abrupt process loss bypasses normal graceful cancellation.
             proc.kill()
             proc.wait(timeout=10)
@@ -177,12 +226,54 @@ def run():
             start()
             wait_for(lambda: api(detail,token=seller)['status']=='ManualReview',
                      'Interrupted review did not resume')
+            if fixture_mode: fail_marker.touch()
             api('/api/admin/notes/'+note['id']+'/decision',
                 dict(approve=True,reviewNote='QA',salePrice=rq['suggestedMinPrice']),admin)
+            if fixture_mode:
+                wait_for(lambda: api(detail,token=seller)['status']=='PdfGenerationFailed','Expected compiler failure')
+                assert progress()['stage']=='WaitingForReplacement' and updates()==['Uploaded']
+                assert api(ready_path,token=buyer)==[]
+                api(preview_path,token=buyer,ok=(404,))
+                fail_marker.unlink()
+                api('/api/admin/notes/'+note['id']+'/retry-pdf-generation',{},admin)
+
             wait_for(lambda: api(detail,token=seller).get('generatedPdfAvailable'),
                      'PDF was not produced')
             result=api(detail+'/generated-document',token=seller)
             assert result.startswith(b'%PDF-')
+            assert progress()['stage']=='Ready' and updates()==['Ready','Uploaded']
+            assert updates(seller)==[]
+            ready=api(ready_path,token=buyer)
+            assert len(ready)==1 and ready[0]['id']==note['id'] and ready[0]['salePrice']>0
+            assert ready[0]['topic']==rq['topic'] and 'generatedPdfBlobPath' not in ready[0]
+            api(preview_path,token=seller,ok=(404,))
+            api(preview_path,ok=(401,))
+            other=api(request_path,dict(verificationId=verification,classLevel=2,courseName='Analiz',
+                topic='Başka Konu',contentType='NoteOnly'),buyer)
+            api(request_path+'/'+other['id']+'/ready-notes/'+note['id']+'/preview',token=buyer,ok=(404,))
+            preview=api(preview_path,token=buyer)
+            assert preview!=result and preview.startswith(b'%PDF-')
+            assert len(re.findall(rb'/Type\s*/Page\b',preview))==1
+            if fixture_mode:
+                decoded=preview
+                for stream in re.findall(rb'stream\r?\n(.*?)\r?\nendstream',preview,re.S):
+                    if stream.startswith(b'x'): decoded+=zlib.decompress(stream)
+                assert b'compiler-output page 3' in decoded
+                assert b'compiler-output page 1' not in decoded and b'compiler-output page 2' not in decoded
+                single_page_marker.touch()
+                dated_note=api(submit,token=seller,form=dict(fields,RequestId=date_range['id']),ok=(202,))
+                dated_detail=submit+'/'+dated_note['id']
+                wait_for(lambda: api(dated_detail,token=seller)['status']=='ManualReview','Dated note was not reviewed')
+                api('/api/admin/notes/'+dated_note['id']+'/decision',
+                    dict(approve=True,reviewNote='QA dated',salePrice=date_range['suggestedMinPrice']),admin)
+                wait_for(lambda: api(dated_detail,token=seller).get('generatedPdfAvailable'),'Single-page PDF missing')
+                dated_preview=request_path+'/'+date_range['id']+'/ready-notes/'+dated_note['id']+'/preview'
+                assert api(dated_preview,token=buyer,ok=(422,))['pageCount']==1
+                dated_events=[e for e in api(request_path+'/progress/updates',token=buyer) if e['requestId']==date_range['id']]
+                assert [e['kind'] for e in dated_events]==['Ready','Uploaded']
+                assert all(e['topic']==date_range['topic'] for e in dated_events)
+            print('PASS: request stages, notification isolation, one-page preview and document access')
+
 
             order=api('/api/orders',dict(noteSubmissionId=note['id']),buyer)
             assert order['status']=='PendingPayment'

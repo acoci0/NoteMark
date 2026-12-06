@@ -102,7 +102,7 @@ public sealed class StudentNoteRequestsController(
                         x.BuyerId !=
                             sellerId.Value &&
                         x.LifecycleStatus == NoteRequestLifecycle.Active &&
-                        x.Topic != null &&
+                        (x.Topic != null || x.LessonDateFrom != null) &&
                         x.ContentType != null)
                 .OrderByDescending(
                     x => x.CreatedAt)
@@ -176,7 +176,7 @@ public sealed class StudentNoteRequestsController(
                             request.DepartmentName,
                             request.CourseName,
                             request.ClassLevel,
-                            request.Topic!,
+                            NoteRequest.DescribeScope(request.Topic, request.LessonDateFrom, request.LessonDateTo),
                             request.ContentType!
                                 .Value
                                 .ToString(),
@@ -187,7 +187,9 @@ public sealed class StudentNoteRequestsController(
                             submittedRequestIds.Contains(
                                 request.Id),
                             request.CreatedAt,
-                            request.LifecycleStatus))
+                            request.LifecycleStatus,
+                            request.LessonDateFrom,
+                            request.LessonDateTo))
                 .ToArray();
 
         return Ok(response);
@@ -468,21 +470,21 @@ public sealed class StudentNoteRequestsController(
             });
         }
 
-        var topic =
-            request.Topic?.Trim() ??
-            string.Empty;
-
-        if (
-            string.IsNullOrWhiteSpace(
-                topic) ||
-            topic.Length > 180
-        )
+        var topic = request.Topic?.Trim();
+        var from = request.LessonDateFrom;
+        var to = request.LessonDateTo;
+        var hasTopic = !string.IsNullOrWhiteSpace(topic);
+        if (hasTopic == from.HasValue || (!from.HasValue && to.HasValue))
         {
-            return BadRequest(new
-            {
-                message =
-                    "Ders konusu 1-180 karakter arasında olmalıdır."
-            });
+            return BadRequest(new { message = "Konu ya da ders tarihi seçin; ikisini birlikte seçemezsiniz." });
+        }
+        if (topic?.Length > 180)
+        {
+            return BadRequest(new { message = "Ders konusu en fazla 180 karakter olabilir." });
+        }
+        if (to.HasValue && to <= from)
+        {
+            return BadRequest(new { message = "Bitiş tarihi başlangıçtan sonra olmalıdır. Aynı gün için Tek gün seçin." });
         }
 
         if (
@@ -612,7 +614,11 @@ public sealed class StudentNoteRequestsController(
             JsonSerializer.Serialize(
                 new
                 {
-                    topic,
+                    scope = from is null ? "Topic" : to is null ? "SingleLessonDate" : "LessonDateRange",
+                    topic = hasTopic ? topic : null,
+                    lessonDateFrom = from,
+                    lessonDateTo = to,
+                    dateRangeInclusive = to.HasValue,
                     contentType =
                         contentType.ToString(),
                     questionCount,
@@ -639,8 +645,9 @@ public sealed class StudentNoteRequestsController(
                 ClassLevel =
                     request.ClassLevel,
 
-                Topic =
-                    topic,
+                Topic = hasTopic ? topic : null,
+                LessonDateFrom = from,
+                LessonDateTo = to,
 
                 ContentType =
                     contentType,
@@ -752,8 +759,7 @@ public sealed class StudentNoteRequestsController(
             request.DepartmentName,
             request.CourseName,
             request.ClassLevel,
-            request.Topic ??
-                "Belirtilmemiş",
+            NoteRequest.DescribeScope(request.Topic, request.LessonDateFrom, request.LessonDateTo),
             request.ContentType?
                 .ToString() ??
                 "Legacy",
@@ -762,7 +768,9 @@ public sealed class StudentNoteRequestsController(
             request.SuggestedMinPrice,
             request.SuggestedMaxPrice,
             request.CreatedAt,
-            request.LifecycleStatus);
+            request.LifecycleStatus,
+            request.LessonDateFrom,
+            request.LessonDateTo);
     }
 
     private Guid? GetUserId()

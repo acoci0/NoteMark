@@ -88,6 +88,11 @@ export default function StudentNoteRequestPage() {
     setTopic,
   ] = useState("");
 
+  const [scope, setScope] = useState<"topic" | "date">("topic");
+  const [dateMode, setDateMode] = useState<"single" | "range">("single");
+  const [lessonDateFrom, setLessonDateFrom] = useState("");
+  const [lessonDateTo, setLessonDateTo] = useState("");
+
   const [
     contentType,
     setContentType,
@@ -312,11 +317,18 @@ export default function StudentNoteRequestPage() {
       return;
     }
 
-    if (!topic.trim()) {
-      setError(
-        "Dersin konusunu girin."
-      );
+    if (scope === "topic" && !topic.trim()) {
+      setError("Dersin konusunu girin.");
+      return;
+    }
 
+    if (scope === "date" && (!lessonDateFrom || (dateMode === "range" && !lessonDateTo))) {
+      setError(dateMode === "range" ? "Başlangıç ve bitiş tarihlerini seçin." : "Ders tarihini seçin.");
+      return;
+    }
+
+    if (scope === "date" && dateMode === "range" && lessonDateTo <= lessonDateFrom) {
+      setError("Bitiş tarihi başlangıçtan sonra olmalıdır. Aynı gün için Tek gün seçin.");
       return;
     }
 
@@ -333,8 +345,9 @@ export default function StudentNoteRequestPage() {
             classLevel,
             courseName:
               courseName.trim(),
-            topic:
-              topic.trim(),
+            topic: scope === "topic" ? topic.trim() : null,
+            lessonDateFrom: scope === "date" ? lessonDateFrom : null,
+            lessonDateTo: scope === "date" && dateMode === "range" ? lessonDateTo : null,
             contentType,
 
             questionCount:
@@ -383,7 +396,7 @@ export default function StudentNoteRequestPage() {
 
           <p>
             İhtiyacınız olan ders,
-            konu ve içerik türünü
+            konuyu veya ders tarihini ve istediğiniz içerik türünü
             belirleyerek talebinizi
             yayınlayın.
           </p>
@@ -647,26 +660,40 @@ export default function StudentNoteRequestPage() {
               </div>
 
               <label className="note-request-field">
-                <span>
-                  Dersin hangi konusu?
-                </span>
-
-                <input
-                  type="text"
-                  maxLength={180}
-                  value={topic}
-                  onChange={(
-                    event
-                  ) =>
-                    setTopic(
-                      event.target
-                        .value
-                    )
-                  }
-                  placeholder="Örn. İntegral Teknikleri"
-                  required
-                />
+                <span>Notu neye göre istiyorsunuz?</span>
+                <select value={scope} onChange={(event) => setScope(event.target.value === "date" ? "date" : "topic")}>
+                  <option value="topic">Konuya göre</option>
+                  <option value="date">Ders tarihine göre</option>
+                </select>
               </label>
+
+              {scope === "topic" ? (
+                <label className="note-request-field">
+                  <span>Dersin hangi konusu?</span>
+                  <input type="text" maxLength={180} value={topic} onChange={(event) => setTopic(event.target.value)}
+                    placeholder="Örn. İntegral Teknikleri" required />
+                </label>
+              ) : (
+                <>
+                  <label className="note-request-field">
+                    <span>Tarih seçimi</span>
+                    <select value={dateMode} onChange={(event) => setDateMode(event.target.value === "range" ? "range" : "single")}>
+                      <option value="single">Tek gün</option>
+                      <option value="range">Tarih aralığı</option>
+                    </select>
+                  </label>
+                  <label className="note-request-field">
+                    <span>{dateMode === "single" ? "Ders tarihi" : "Başlangıç tarihi"}</span>
+                    <input type="date" value={lessonDateFrom} onChange={(event) => setLessonDateFrom(event.target.value)} required />
+                  </label>
+                  {dateMode === "range" && <label className="note-request-field">
+                    <span>Bitiş tarihi</span>
+                    <input type="date" value={lessonDateTo} min={lessonDateFrom || undefined}
+                      onChange={(event) => setLessonDateTo(event.target.value)} required aria-describedby="note-request-date-help" />
+                    <small id="note-request-date-help">Başlangıç ve bitiş dahil aralıktaki tüm ders notları istenir.</small>
+                  </label>}
+                </>
+              )}
             </>
           )}
         </section>

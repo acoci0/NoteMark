@@ -235,3 +235,11 @@ Hata bildirimleri ve geliştirme önerileri için [GitHub Issues](https://github
 ---
 
 **NotMark — Akademik notları keşfet, paylaş ve değerlendir.**
+
+
+### Not talebi kapsamı, takip ve önizleme
+
+- Öğrenci bir konu, tek ders günü veya iki ucu dâhil ders tarihi aralığı seçer. Bunlar dersin işlendiği tarihlerdir, notun yükleme tarihleri değildir.
+- Talep sahibi notun hazırlık durumunu ve gönderim/hazır bildirimlerini görür. Başarısız PDF üretimi hazır sayılmaz.
+- Hazır notların önizlemesi tek örnek sayfadır. Tek sayfalık notlarda tam içeriği açmamak için önizleme sunulmaz. Ücret/teslimat akışı değişmez.
+- Yayın sırası: üretim veritabanında `20261206213500_AddNoteRequestLessonDates` geçişini uygulayıp doğrulayın, ardından backend'i ve frontend'i yayınlayın. Geçiş iki nullable tarih alanı ekler; eski backend bu şemada çalışmaya devam eder. Backend yayınının sağlık kontrolü yeni alanlara erişimi doğrular. Uygulama sürümünü geri alırken tarih verisini korumak için şema geçişini geri almayın.

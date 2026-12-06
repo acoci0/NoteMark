@@ -576,6 +576,12 @@ namespace NotMarket.Api.Migrations
                         .HasMaxLength(1400)
                         .HasColumnType("character varying(1400)");
 
+                    b.Property<DateOnly?>("LessonDateFrom")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("LessonDateTo")
+                        .HasColumnType("date");
+
                     b.Property<string>("LifecycleStatus")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -611,6 +617,8 @@ namespace NotMarket.Api.Migrations
 
                     b.ToTable("NoteRequests", null, t =>
                         {
+                            t.HasCheckConstraint("CK_NoteRequests_LessonDateScope", """("LessonDateFrom" IS NULL AND "LessonDateTo" IS NULL) OR ("LessonDateFrom" IS NOT NULL AND "Topic" IS NULL AND ("LessonDateTo" IS NULL OR "LessonDateTo" > "LessonDateFrom"))""");
+
                             t.HasCheckConstraint("CK_NoteRequests_LifecycleStatus", "\"LifecycleStatus\" IN ('Active', 'Paused', 'Closed', 'Deleted')");
 
                             t.HasCheckConstraint("CK_NoteRequests_PriceRange", "\"SuggestedMinPrice\" > 0 AND \"SuggestedMaxPrice\" >= \"SuggestedMinPrice\"");
