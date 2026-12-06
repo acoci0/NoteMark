@@ -32980,7 +32980,8 @@ input[type="file"]::file-selector-button {
   min-width: 0;
 }
 
-.student-route-transition > * {
+.student-route-transition > *,
+.student-ready-fade {
   animation:
     notmark-student-page-ready
     160ms
@@ -33001,8 +33002,8 @@ input[type="file"]::file-selector-button {
   }
 }
 
-.student-app-shell[data-motion="reduced"]
-.student-route-transition > * {
+.student-app-shell[data-motion="reduced"] .student-route-transition > *,
+.student-app-shell[data-motion="reduced"] .student-ready-fade {
   animation:
     notmark-student-page-ready
     110ms
@@ -33010,8 +33011,8 @@ input[type="file"]::file-selector-button {
     both;
 }
 
-.student-app-shell[data-motion="off"]
-.student-route-transition > * {
+.student-app-shell[data-motion="off"] .student-route-transition > *,
+.student-app-shell[data-motion="off"] .student-ready-fade {
   animation:
     none !important;
 
@@ -33020,7 +33021,8 @@ input[type="file"]::file-selector-button {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .student-route-transition > * {
+  .student-route-transition > *,
+.student-ready-fade {
     animation:
       notmark-student-page-ready
       110ms

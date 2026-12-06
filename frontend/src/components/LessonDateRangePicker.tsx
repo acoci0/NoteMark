@@ -1,5 +1,5 @@
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import "./LessonDateRangePicker.css";
 
 type DateRange = { from: string; to: string };
@@ -51,11 +51,67 @@ export default function LessonDateRangePicker({ value, onChange }: {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const calendar = useRef<HTMLElement>(null);
   const cursorButton = useRef<HTMLButtonElement>(null);
   const focusDay = useRef(false);
   const [open, setOpen] = useState(false);
   const [first, setFirst] = useState("");
   const [cursor, setCursor] = useState(() => new Date());
+
+  useLayoutEffect(() => {
+    const popup = calendar.current;
+    const anchor = trigger.current;
+    if (!open || !popup || !anchor) return;
+
+    const viewport = window.visualViewport;
+    const edge = 8;
+    const gap = 8;
+    const place = () => {
+      const rect = anchor.getBoundingClientRect();
+      const left = viewport?.offsetLeft ?? 0;
+      const top = viewport?.offsetTop ?? 0;
+      const width = viewport?.width ?? document.documentElement.clientWidth;
+      const height = viewport?.height ?? document.documentElement.clientHeight;
+      const bottom = top + height;
+      const popupWidth = Math.min(rect.width, Math.max(0, width - 2 * edge));
+      const below = Math.max(0, bottom - edge - rect.bottom - gap);
+      const above = Math.max(0, rect.top - top - edge - gap);
+
+      popup.style.width = `${popupWidth}px`;
+      popup.style.maxHeight = `${Math.max(0, height - 2 * edge)}px`;
+      const naturalHeight = popup.getBoundingClientRect().height;
+      const useAbove = naturalHeight > below && above > below;
+      const available = useAbove ? above : below;
+      const maxHeight = available < Math.min(200, naturalHeight)
+        ? Math.max(0, height - 2 * edge)
+        : available;
+      popup.style.maxHeight = `${maxHeight}px`;
+      const actualHeight = popup.getBoundingClientRect().height;
+      const preferred = useAbove ? rect.top - gap - actualHeight : rect.bottom + gap;
+      popup.style.top = `${Math.max(top + edge, Math.min(preferred, bottom - edge - actualHeight))}px`;
+      popup.style.left = `${Math.max(left + edge, Math.min(rect.left, left + width - edge - popupWidth))}px`;
+    };
+
+    if (typeof popup.showPopover === "function") popup.showPopover();
+    place();
+    const resize = new ResizeObserver(place);
+    resize.observe(anchor);
+    const content = popup.firstElementChild;
+    if (content) resize.observe(content);
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    viewport?.addEventListener("resize", place);
+    viewport?.addEventListener("scroll", place);
+
+    return () => {
+      resize.disconnect();
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+      viewport?.removeEventListener("resize", place);
+      viewport?.removeEventListener("scroll", place);
+      if (popup.isConnected && typeof popup.hidePopover === "function") popup.hidePopover();
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -149,7 +205,9 @@ export default function LessonDateRangePicker({ value, onChange }: {
       <span>{value ? display(value) : "Aralığı belirle"}</span>
       <ChevronDown className="lesson-range__chevron" aria-hidden="true" size={16} />
     </button>
-    {open && <section className="lesson-range__calendar" role="dialog" id={id} aria-label="Ders tarihi aralığı">
+    {open && <section ref={calendar} popover="manual" className="lesson-range__calendar student-ready-fade"
+      role="dialog" id={id} aria-label="Ders tarihi aralığı">
+      <div className="lesson-range__calendar-content">
       <div className="lesson-range__month">
         <button type="button" aria-label="Önceki ay" onClick={() => updateMonth(-1)}><ChevronLeft aria-hidden="true" size={18} /></button>
         <strong aria-live="polite">{monthFormat.format(cursor)}</strong>
@@ -180,6 +238,7 @@ export default function LessonDateRangePicker({ value, onChange }: {
           setFirst("");
           focusDate(parse(first));
         }}>Yeniden seç</button>}
+      </div>
       </div>
     </section>}
   </div>;

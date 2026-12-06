@@ -3,6 +3,8 @@ import {
   CheckCircle2,
   AlertTriangle,
   FileText,
+  CalendarDays,
+  SlidersHorizontal,
   FileUp,
   ListChecks,
   Sparkles,
@@ -22,11 +24,15 @@ import {
 import studentApi from "../api/studentClient";
 import { REQUEST_PRIORITY_OPTIONS, NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
 
+import "./StudentMarketplaceBoard.css";
+
 import type {
   MarketplaceNoteRequest,
   NoteRequestPriority,
   StudentNoteSubmissionCreated,
 } from "../types";
+
+const priceRangeFormat = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 });
 
 type ApiErrorResponse = {
   message?: string;
@@ -277,45 +283,25 @@ export default function StudentMarketplacePage() {
     }
   };
 
-  if (loading) {
-    return null;
-  }
-
   return (
     <div className="marketplace-page">
-      <header className="marketplace-header">
-        <div>
-          <span className="section-kicker">
-            NOTMARK
-          </span>
+      <header className="marketplace-header marketplace-board-header">
+        <span className="section-kicker">NOTMARK</span>
+        <h1>Talep Panosu</h1>
+        <p>Bölümünüzdeki öğrencilerin açık not taleplerini keşfedin.</p>
 
-          <div className="marketplace-title-row">
-            <h1>
-              Talep Panosu
-            </h1>
-
-            {!loading && (
-              <span className="marketplace-request-count">
-                {activeRequests.length} talep
-              </span>
-            )}
+        <div className="marketplace-board-toolbar">
+          <span className="marketplace-board-toolbar__label"><SlidersHorizontal size={17} aria-hidden="true" /> Öncelik</span>
+          <div className="request-priority-filter" role="group" aria-label="Talepleri önceliğe göre filtrele">
+            {([{ value: "All", label: "Tümü" }, ...[...REQUEST_PRIORITY_OPTIONS].reverse()] as const).map((option) =>
+              <button key={option.value} type="button" aria-pressed={priorityFilter === option.value}
+                onClick={() => setPriorityFilter(option.value)}>{option.label}</button>)}
           </div>
-
-          <p>
-            Doğrulanmış üniversite
-            ve bölümünüzle eşleşen
-            öğrencilerin not
-            taleplerini görüntüleyin.
-          </p>
+          <span className="marketplace-board-toolbar__count" role="status">
+            {loading ? "Yükleniyor…" : `${activeRequests.length} talep`}
+          </span>
         </div>
-
       </header>
-
-      <div className="request-priority-filter" role="group" aria-label="Talepleri önceliğe göre filtrele">
-        {([{ value: "All", label: "Tümü" }, ...[...REQUEST_PRIORITY_OPTIONS].reverse()] as const).map((option) =>
-          <button key={option.value} type="button" aria-pressed={priorityFilter === option.value}
-            onClick={() => setPriorityFilter(option.value)}>{option.label}</button>)}
-      </div>
 
       {error && (
         <div
@@ -341,7 +327,7 @@ export default function StudentMarketplacePage() {
         </div>
       )}
 
-      {loading ? <p role="status">Talepler yükleniyor…</p> : activeRequests.length === 0 ? (
+      {loading ? null : activeRequests.length === 0 ? (
         <section className="marketplace-empty">
           <LayoutGrid size={30} />
 
@@ -365,146 +351,53 @@ export default function StudentMarketplacePage() {
                   ? " marketplace-card--spotlight" : ""}`}
                 key={request.id}
               >
-                <div className="marketplace-card__header">
-                  <div className="marketplace-card__icon">
-                    {request.contentType ===
-                    "StudyQuestions" ? (
-                      <ListChecks
-                        size={20}
-                      />
-                    ) : request.contentType ===
-                      "DetailedSummary" ? (
-                      <Sparkles
-                        size={20}
-                      />
-                    ) : (
-                      <FileText
-                        size={20}
-                      />
-                    )}
+                <div className="marketplace-listing__header">
+                  <div className="marketplace-card__icon" aria-hidden="true">
+                    {request.contentType === "StudyQuestions" ? <ListChecks size={21} />
+                      : request.contentType === "DetailedSummary" ? <Sparkles size={21} />
+                        : <FileText size={21} />}
                   </div>
-
-                  <div>
-                    <h2>
-                      {
-                        request.courseName
-                      }
-                    </h2>
-
-                    <p>
-                      {request.topic}
-                    </p>
+                  <div className="marketplace-listing__title">
+                    <h2>{request.courseName}</h2>
+                    <p>{request.topic}</p>
                   </div>
-                </div>
-
-                <div className="marketplace-card__academic">
                   <NoteRequestPriorityBadge priority={request.priority} />
-                  {request.expiresAt && <span>Son gün: {new Date(request.expiresAt).toLocaleDateString("tr-TR")}</span>}
-                  <span>
-                    {
-                      request.universityName
-                    }
-                  </span>
-
-                  <span>
-                    {
-                      request.departmentName
-                    }
-                  </span>
-
-                  <span>
-                    {
-                      request.classLevel
-                    }
-                    . Sınıf
-                  </span>
                 </div>
 
-                <div className="marketplace-card__content">
-                  <span>
-                    İstenen içerik
-                  </span>
-
-                  <strong>
-                    {getContentTypeLabel(
-                      request.contentType
-                    )}
-                  </strong>
-
-                  {request.questionCount && (
-                    <small>
-                      {
-                        request.questionCount
-                      }{" "}
-                      çalışma sorusu
-                    </small>
-                  )}
+                <div className="marketplace-listing__details">
+                  <div className="marketplace-listing__academic">
+                    {[request.universityName, request.departmentName, `${request.classLevel}. sınıf`].join(" · ")}
+                  </div>
+                  <div className="marketplace-listing__requirements">
+                    <span className="marketplace-listing__pill">
+                      {getContentTypeLabel(request.contentType)}{request.questionCount ? ` · ${request.questionCount} soru` : ""}
+                    </span>
+                    {request.expiresAt && <span className="marketplace-listing__deadline">
+                      <CalendarDays size={14} aria-hidden="true" />
+                      <time dateTime={request.expiresAt}>
+                        Son gün: {new Date(request.expiresAt).toLocaleDateString("tr-TR", { day: "numeric", month: "short" })}
+                      </time>
+                    </span>}
+                  </div>
                 </div>
 
                 {request.additionalNotes && (
-                  <div className="marketplace-card__note">
-                    <span>
-                      Ek açıklama
-                    </span>
-
-                    <p>
-                      {
-                        request.additionalNotes
-                      }
-                    </p>
-                  </div>
+                  <p className="marketplace-listing__note"><strong>Ek açıklama</strong> {request.additionalNotes}</p>
                 )}
 
-                <div className="marketplace-card__footer">
-                  <div>
-                    <span>
-                      Tahmini fiyat
-                    </span>
-
-                    <strong>
-                      {
-                        request.suggestedMinPrice
-                      }{" "}
-                      –{" "}
-                      {
-                        request.suggestedMaxPrice
-                      }{" "}
-                      TL
-                    </strong>
+                <div className="marketplace-listing__footer">
+                  <div className="marketplace-listing__price">
+                    <span>Tahmini fiyat</span>
+                    <strong>{priceRangeFormat.format(request.suggestedMinPrice)}–{priceRangeFormat.format(request.suggestedMaxPrice)} TL</strong>
                   </div>
-
-                  <button
-                    className={
-                      request.hasActiveSubmission
-                        ? "secondary-button marketplace-submit-button nm-action nm-action--accent"
-                        : "primary-button marketplace-submit-button nm-action nm-action--accent"
-                    }
-                    type="button"
-                    disabled={
-                      request.hasActiveSubmission
-                    }
-                    onClick={() =>
-                      openUpload(
-                        request
-                      )
-                    }
-                  >
-                    {request.hasActiveSubmission ? (
-                      <>
-                        <CheckCircle2
-                          size={17}
-                        />
-                        Not gönderildi
-                      </>
-                    ) : (
-                      <>
-                        <FileUp
-                          size={17}
-                        />
-                        Not Gönder
-                      </>
-                    )}
-                  </button>
+                  {request.hasActiveSubmission ? (
+                    <span className="marketplace-listing__submitted"><CheckCircle2 size={16} aria-hidden="true" /> Not gönderildi</span>
+                  ) : (
+                    <button className="primary-button marketplace-submit-button nm-action nm-action--accent"
+                      type="button" onClick={() => openUpload(request)}>
+                      <FileUp size={17} aria-hidden="true" /> Not Gönder
+                    </button>
+                  )}
                 </div>
               </article>
             )
