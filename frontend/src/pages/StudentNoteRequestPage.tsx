@@ -11,6 +11,7 @@ import {
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -18,6 +19,7 @@ import {
 import {
   isAxiosError,
 } from "axios";
+import { Link } from "react-router-dom";
 
 import studentApi from "../api/studentClient";
 import { REQUEST_PRIORITY_OPTIONS, NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
@@ -67,6 +69,8 @@ const CONTENT_OPTIONS: Array<{
 ];
 
 export default function StudentNoteRequestPage() {
+  // NOTMARK_PILOT_A1_C1_G1_20261207
+  const submissionGate = useRef(false);
   const [
     verifications,
     setVerifications,
@@ -279,9 +283,9 @@ export default function StudentNoteRequestPage() {
       FormEvent<HTMLFormElement>
   ) => {
     event.preventDefault();
-
+    // State updates are asynchronous: a ref closes the double-click / Enter race.
+    if (submissionGate.current || createdRequest) return;
     setError("");
-    setCreatedRequest(null);
 
     if (!verificationId) {
       setError(
@@ -317,7 +321,9 @@ export default function StudentNoteRequestPage() {
     }
 
     if (!priceRange) return;
+    submissionGate.current = true;
     setSubmitting(true);
+    let posted = false;
 
     try {
       const { data } =
@@ -349,9 +355,8 @@ export default function StudentNoteRequestPage() {
           }
         );
 
-      setCreatedRequest(
-        data
-      );
+      setCreatedRequest(data);
+      posted = true;
     } catch (requestError) {
       setError(
         getErrorMessage(
@@ -361,7 +366,25 @@ export default function StudentNoteRequestPage() {
       );
     } finally {
       setSubmitting(false);
+      // Successful requests stay locked until the explicit New Request action.
+      if (!posted) submissionGate.current = false;
     }
+  };
+
+  const startNewRequest = () => {
+    submissionGate.current = false;
+    setCreatedRequest(null);
+    setError("");
+    setCourseName("");
+    setTopic("");
+    setScope("topic");
+    setDateMode("single");
+    setSingleDate("");
+    setLessonRange(null);
+    setContentType("NoteOnly");
+    setPriority("Normal");
+    setQuestionCount(10);
+    setAdditionalNotes("");
   };
 
   if (loading) {
@@ -428,11 +451,20 @@ export default function StudentNoteRequestPage() {
                 .suggestedMaxPrice}{" "}
               TL
             </span>
+            {createdRequest.expiresAt && (
+              <p className="note-request-success__expiry">Yayından kalkış: <time dateTime={createdRequest.expiresAt}>
+                {new Intl.DateTimeFormat("tr-TR", { dateStyle: "long", timeStyle: "short" }).format(new Date(createdRequest.expiresAt))}
+              </time></p>
+            )}
+            <div className="note-request-success__actions">
+              <Link className="primary-button nm-action nm-action--accent" to={`/student/note-requests?talep=${encodeURIComponent(createdRequest.id)}`}>Talebi görüntüle</Link>
+              <button type="button" className="secondary-button" onClick={startNewRequest}>Yeni talep aç</button>
+            </div>
           </div>
         </div>
       )}
 
-      <form
+      {!createdRequest && <form
         className="note-request-form"
         onSubmit={submit}
       >
@@ -864,7 +896,8 @@ export default function StudentNoteRequestPage() {
                 <input type="radio" name="request-priority" value={option.value}
                   checked={priority === option.value} onChange={() => setPriority(option.value)} />
                 <span><NoteRequestPriorityBadge priority={option.value} /></span>
-                <small>{option.days} gün · {option.extra}</small>
+                <small>{option.value === "Priority" ? "72 saat" : `${option.days} gün`} · {option.extra}</small>
+                <small>{option.visibility}</small>
               </label>
             ))}
           </div>
@@ -884,7 +917,7 @@ export default function StudentNoteRequestPage() {
           </p>}
           {quoteFailed && <button type="button" className="secondary-button"
             onClick={() => setQuoteRetry((previous) => previous + 1)}>Fiyatı tekrar hesapla</button>}
-          <p>Bu bir tahmindir. Talep oluşturmak ücretli değildir.</p>
+          <p>Bu bir tahmindir. Talep oluşturmak ücretli değildir. Yayın süresi sunucunun belirlediği kapanışta sona erer.</p>
 
           <button
             className="primary-button note-request-submit nm-action nm-action--accent"
@@ -902,7 +935,7 @@ export default function StudentNoteRequestPage() {
               : "Talebi Yayınla"}
           </button>
         </aside>
-      </form>
+      </form>}
     </div>
   );
 }

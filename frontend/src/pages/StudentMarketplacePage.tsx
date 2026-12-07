@@ -13,6 +13,7 @@ import {
 
 import {
   useEffect,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -22,6 +23,7 @@ import {
 } from "axios";
 
 import studentApi from "../api/studentClient";
+import { useStudentAuth } from "../auth/StudentAuthContext";
 import { REQUEST_PRIORITY_OPTIONS, NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
 
 import "./StudentMarketplaceBoard.css";
@@ -39,6 +41,9 @@ type ApiErrorResponse = {
 };
 
 export default function StudentMarketplacePage() {
+  // NOTMARK_PILOT_D1_E1_E2_D3_20261207
+  const { student } = useStudentAuth();
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const [
     requests,
     setRequests,
@@ -87,6 +92,19 @@ export default function StudentMarketplacePage() {
   ] = useState(false);
 
   const [priorityFilter, setPriorityFilter] = useState<NoteRequestPriority | "All">("All");
+  const [boardError, setBoardError] = useState("");
+  const [boardRetry, setBoardRetry] = useState(0);
+
+  // A File lives only in component memory, never in local/session storage.
+  // Cancel an upload if the authenticated account changes or this page unmounts.
+  useEffect(() => {
+    uploadAbortRef.current?.abort();
+    setSelectedRequest(null);
+    setTitle("");
+    setPdfFile(null);
+    setError("");
+    return () => uploadAbortRef.current?.abort();
+  }, [student?.id]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -97,6 +115,7 @@ export default function StudentMarketplacePage() {
       if (first) {
         setLoading(true);
         setRequests([]);
+        setBoardError("");
       }
       try {
         const { data } = await studentApi.get<MarketplaceNoteRequest[]>("/student/note-requests/marketplace", {
@@ -105,10 +124,10 @@ export default function StudentMarketplacePage() {
         });
         if (!controller.signal.aborted) {
           setRequests(data);
-          setError("");
+          setBoardError("");
         }
       } catch (requestError) {
-        if (!controller.signal.aborted) setError(getErrorMessage(requestError, "Talep panosu yüklenemedi."));
+        if (!controller.signal.aborted) setBoardError(getErrorMessage(requestError, "Talep panosu yüklenemedi."));
       } finally {
         loadingNow = false;
         if (!controller.signal.aborted) setLoading(false);
@@ -123,7 +142,7 @@ export default function StudentMarketplacePage() {
       window.clearInterval(interval);
       window.removeEventListener("focus", refresh);
     };
-  }, [priorityFilter]);
+  }, [priorityFilter, boardRetry]);
 
   // Remove expired cards from an already-open board at the deadline, independent of polling.
   const [boardTime, setBoardTime] = useState(Date.now);
@@ -166,6 +185,7 @@ export default function StudentMarketplacePage() {
       return;
     }
 
+    uploadAbortRef.current?.abort();
     setSelectedRequest(
       request
     );
@@ -195,7 +215,7 @@ export default function StudentMarketplacePage() {
   ) => {
     event.preventDefault();
 
-    if (!selectedRequest) {
+    if (!selectedRequest || submitting) {
       return;
     }
 
@@ -218,6 +238,8 @@ export default function StudentMarketplacePage() {
     setSubmitting(true);
     setError("");
     setSuccess("");
+    const uploadAbort = new AbortController();
+    uploadAbortRef.current = uploadAbort;
 
     try {
       const formData =
@@ -243,7 +265,8 @@ export default function StudentMarketplacePage() {
           StudentNoteSubmissionCreated
         >(
           "/student/note-submissions",
-          formData
+          formData,
+          { signal: uploadAbort.signal }
         );
 
       setRequests(
@@ -272,13 +295,12 @@ export default function StudentMarketplacePage() {
       setTitle("");
       setPdfFile(null);
     } catch (requestError) {
-      setError(
-        getErrorMessage(
-          requestError,
-          "Not gönderilemedi."
-        )
-      );
+      if (!uploadAbort.signal.aborted) {
+        // Keep the same File and title so the seller can retry in place.
+        setError(getErrorMessage(requestError, "PDF yüklenemedi. Dosyayı yeniden gönderebilirsiniz."));
+      }
     } finally {
+      if (uploadAbortRef.current === uploadAbort) uploadAbortRef.current = null;
       setSubmitting(false);
     }
   };
@@ -298,19 +320,20 @@ export default function StudentMarketplacePage() {
                 onClick={() => setPriorityFilter(option.value)}>{option.label}</button>)}
           </div>
           <span className="marketplace-board-toolbar__count" role="status">
-            {loading ? "Yükleniyor…" : `${activeRequests.length} talep`}
+            {loading ? "Yükleniyor…" : boardError ? "Pano yüklenemedi" : `Gösterilen talep: ${activeRequests.length}`}
           </span>
         </div>
       </header>
 
-      {error && (
-        <div
-          className="note-request-message note-request-message--error nm-feedback nm-feedback--error"
-          role="alert"
-        >
+      {!loading && boardError && (
+        <section className="note-request-message note-request-message--error nm-feedback nm-feedback--error marketplace-board-error" role="alert">
           <AlertTriangle size={18} aria-hidden="true" />
-          <span>{error}</span>
-        </div>
+          <div>
+            <h2>Pano yüklenemedi</h2>
+            <p>{boardError}</p>
+            <button className="secondary-button" type="button" onClick={() => setBoardRetry((value) => value + 1)}>Tekrar dene</button>
+          </div>
+        </section>
       )}
 
       {success && (
@@ -327,12 +350,12 @@ export default function StudentMarketplacePage() {
         </div>
       )}
 
-      {loading ? null : activeRequests.length === 0 ? (
+      {loading || boardError ? null : activeRequests.length === 0 ? (
         <section className="marketplace-empty">
           <LayoutGrid size={30} />
 
           <h2>
-            {priorityFilter === "All" ? "Şu anda uygun talep yok" : "Bu öncelikte açık talep yok"}
+            {priorityFilter === "All" ? "Henüz talep yok" : "Bu filtrelere uygun talep yok"}
           </h2>
 
           <p>
@@ -341,6 +364,9 @@ export default function StudentMarketplacePage() {
             talepler burada
             görünecek.
           </p>
+          {priorityFilter !== "All" && (
+            <button type="button" className="secondary-button" onClick={() => setPriorityFilter("All")}>Filtreleri temizle</button>
+          )}
         </section>
       ) : (
         <section className="marketplace-grid">
@@ -409,16 +435,6 @@ export default function StudentMarketplacePage() {
         <div
           className="marketplace-modal-backdrop"
           role="presentation"
-          onMouseDown={(
-            event
-          ) => {
-            if (
-              event.target ===
-              event.currentTarget
-            ) {
-              closeUpload();
-            }
-          }}
         >
           <form
             className="marketplace-upload-modal"
@@ -537,14 +553,11 @@ export default function StudentMarketplacePage() {
               <input
                 type="file"
                 accept=".pdf,application/pdf"
+                aria-invalid={Boolean(error)}
                 onChange={(
                   event
                 ) =>
-                  setPdfFile(
-                    event.target
-                      .files?.[0] ??
-                      null
-                  )
+                  { setPdfFile(event.target.files?.[0] ?? null); setError(""); }
                 }
                 required
               />
@@ -556,6 +569,8 @@ export default function StudentMarketplacePage() {
                 alanına yüklenir.
               </small>
             </label>
+
+            {error && <p role="alert" className="marketplace-upload-file-error">{error}</p>}
 
             {pdfFile && (
               <div className="marketplace-selected-file">

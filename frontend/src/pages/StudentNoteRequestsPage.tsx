@@ -650,7 +650,7 @@ export default function StudentNoteRequestsPage({
 
                 <div className="student-request-card__academic">
                   <NoteRequestPriorityBadge priority={request.priority} />
-                  {request.expiresAt && <span>Son gün: {new Date(request.expiresAt).toLocaleDateString("tr-TR")}</span>}
+                  {request.expiresAt && <span>Son gün: {new Intl.DateTimeFormat("tr-TR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(request.expiresAt))}</span>}
                   <span>
                     <GraduationCap size={14} />
                     {request.universityName}
@@ -750,6 +750,7 @@ export default function StudentNoteRequestsPage({
                           ? "Beklemeye alınıyor..."
                           : "Beklemeye Al"}
                       </button>
+                      <small className="notmark-pause-expiry-hint">Beklemede de yayın süresi işlemeye devam eder.</small>
 
                       <button
                         type="button"
