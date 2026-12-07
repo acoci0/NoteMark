@@ -16,6 +16,7 @@ import {
 
 import {
   useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -179,8 +180,40 @@ export default function AdminNoteDetailPage() {
   const [
     retryLoading,
     setRetryLoading,
-  ] =
-    useState(false);
+  ] = useState(false);
+
+  // J1: a queued request is not evidence that a new PDF exists.
+  const [pdfStatus, setPdfStatus] = useState<{
+    kind: "accepted" | "generating" | "ready" | "failed" | "network";
+    message: string;
+  } | null>(null);
+  const [pdfRefreshLoading, setPdfRefreshLoading] = useState(false);
+  const pdfBaselineRef = useRef<{ generatedAt: string | null; attempts: number } | null>(null);
+
+  const refreshPdfState = async () => {
+    if (!id) return;
+    setPdfRefreshLoading(true);
+    try {
+      const { data } = await api.get<AdminNoteDetail>(`/admin/notes/${id}`);
+      setItem(data);
+      const baseline = pdfBaselineRef.current;
+      if (baseline) {
+        if (data.status === "PdfGenerationFailed") {
+          setPdfStatus({ kind: "failed", message: "PDF üretimi başarısız oldu. Nedeni kontrol edip yeniden deneyin." });
+        } else if (data.status === "Approved" && data.generatedPdfAvailable && data.pdfGeneratedAt && data.pdfGeneratedAt !== baseline.generatedAt) {
+          setPdfStatus({ kind: "ready", message: "Yeni PDF hazır. NotMark PDF düğmesinden açabilirsiniz." });
+        } else if (data.status === "PdfGeneration") {
+          setPdfStatus({ kind: "generating", message: "PDF üretimi sürüyor. Son durumu kontrol etmek için Durumu yenile'yi kullanın." });
+        } else {
+          setPdfStatus({ kind: "accepted", message: "Üretim isteği kabul edildi. Yeni PDF'nin hazır olduğu henüz doğrulanmadı." });
+        }
+      }
+    } catch {
+      setPdfStatus({ kind: "network", message: "Güncel PDF durumu alınamadı. Yeni bir üretim isteği göndermeden durumu yenileyin." });
+    } finally {
+      setPdfRefreshLoading(false);
+    }
+  };
 
   const load = async () => {
     if (!id) {
@@ -459,56 +492,39 @@ export default function AdminNoteDetailPage() {
       }
     };
 
-  const retryPdfGeneration =
-    async () => {
-      if (!item) {
-        return;
-      }
+  const retryPdfGeneration = async () => {
+    if (!item || retryLoading) return;
+    const isRegeneration = item.status === "Approved";
+    const confirmed = window.confirm(
+      isRegeneration
+        ? "Mevcut PDF korunarak güncel şablonla yeni PDF üretilecek. Devam edilsin mi?"
+        : "PDF üretimi yeniden başlatılsın mı?"
+    );
+    if (!confirmed) return;
 
-      const isRegeneration =
-        item.status ===
-        "Approved";
-
-      const confirmed =
-        window.confirm(
-          isRegeneration
-            ? "Mevcut PDF korunarak güncel şablonla yeni PDF üretilecek. Devam edilsin mi?"
-            : "PDF üretimi yeniden başlatılsın mı?"
-        );
-
-      if (!confirmed) {
-        return;
-      }
-
-      setRetryLoading(true);
-
-      try {
-        await api.post(
-          `/admin/notes/${item.id}/retry-pdf-generation`
-        );
-
-        await load();
-      } catch (error) {
-        let message =
-          "PDF üretim isteği başlatılamadı.";
-
-        if (
-          isAxiosError<{
-            message?: string;
-          }>(error)
-        ) {
-          message =
-            error.response
-              ?.data
-              ?.message ??
-            message;
-        }
-
-        alert(message);
-      } finally {
-        setRetryLoading(false);
-      }
+    pdfBaselineRef.current = {
+      generatedAt: item.pdfGeneratedAt ?? null,
+      attempts: item.pdfGenerationAttemptCount,
     };
+    setPdfStatus(null);
+    setRetryLoading(true);
+    try {
+      // HTTP 202 only says the queue accepted the request, not that PDF is ready.
+      await api.post(`/admin/notes/${item.id}/retry-pdf-generation`);
+      setPdfStatus({ kind: "accepted", message: "PDF üretim isteği kabul edildi; henüz tamamlanmadı." });
+      await refreshPdfState();
+    } catch (requestError) {
+      const status = isAxiosError(requestError) ? requestError.response?.status : undefined;
+      const message = status === 409
+        ? "Bu not şu anda yeniden üretime uygun değil. Durumu yenileyip kontrol edin."
+        : status === 503 || status === 429
+          ? "PDF üretim hizmetine ulaşılamadı. Durumu kontrol edip daha sonra deneyin."
+          : "Üretim isteğinin sunucuya ulaşıp ulaşmadığı doğrulanamadı. İsteği tekrarlamadan önce durumu yenileyin.";
+      setPdfStatus({ kind: "network", message });
+    } finally {
+      setRetryLoading(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -1018,17 +1034,24 @@ export default function AdminNoteDetailPage() {
               }
             />
 
+            {/* J2: do not render raw compiler paths, document fragments or URLs. */}
             {item.pdfGenerationError && (
-              <div className="admin-note-pdf-error">
-                <AlertTriangle
-                  size={16}
-                />
-
-                <span>
-                  {
-                    item.pdfGenerationError
-                  }
-                </span>
+              <div className="admin-note-pdf-error" role="alert">
+                <AlertTriangle size={16} aria-hidden="true" />
+                <span>{safePdfGenerationMessage(item.pdfGenerationError)}</span>
+              </div>
+            )}
+            {!pdfStatus && item.status === "PdfGeneration" && (
+              <p role="status">PDF üretimi devam ediyor. Hazır olması için durumu yenileyin.</p>
+            )}
+            {pdfStatus && (
+              <div className="admin-note-pdf-feedback" role="status" data-pdf-state={pdfStatus.kind}>
+                <p>{pdfStatus.message}</p>
+                <button type="button" className="secondary-button" disabled={pdfRefreshLoading}
+                  onClick={() => void refreshPdfState()}>
+                  <RefreshCw size={16} aria-hidden="true" />
+                  {pdfRefreshLoading ? "Kontrol ediliyor..." : "Durumu yenile"}
+                </button>
               </div>
             )}
           </section>
@@ -1342,4 +1365,20 @@ export default function AdminNoteDetailPage() {
       )}
     </div>
   );
+}
+
+
+// J2: diagnostic details belong to protected logs, not the visible admin summary.
+function safePdfGenerationMessage(raw: string): string {
+  const text = raw.toLocaleLowerCase("tr-TR");
+  if (/timeout|timed out|zaman aşımı|queue|kuyruk|busy|rate limit|429/.test(text)) {
+    return "PDF üretim hizmeti geçici olarak yanıt vermiyor. Durumu yenileyip daha sonra yeniden deneyin.";
+  }
+  if (/storage|blob|file not found|dosya bulunamadı|access denied|403/.test(text)) {
+    return "PDF kaynağına erişilemiyor. Depolama erişimini kontrol edin ve yeniden deneyin.";
+  }
+  if (/latex|tectonic|compile|compiler|derle|invalid pdf|bozuk pdf/.test(text)) {
+    return "PDF oluşturulamadı. Kaynak belgenin biçimini kontrol edip tekrar deneyin.";
+  }
+  return "PDF oluşturulamadı. Ayrıntılar için sunucu kayıtlarını kontrol edin.";
 }
