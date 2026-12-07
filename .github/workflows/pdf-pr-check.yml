@@ -1,0 +1,65 @@
+name: NotMark PDF acceptance (no deploy)
+
+on:
+  push:
+    branches: [fix/pr14-pdf-idempotency]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pdf-pr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: notmark_regression
+          POSTGRES_PASSWORD: notmark-ci-local-only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d notmark_regression"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build API and verify migration model
+        run: |
+          dotnet build backend/NotMarket.Api -c Release
+          dotnet tool install dotnet-ef --tool-path "${RUNNER_TEMP}/ef" --version 10.0.10
+          "${RUNNER_TEMP}/ef/dotnet-ef" migrations has-pending-model-changes --project backend/NotMarket.Api --configuration Release --no-build
+      - name: Frontend install, lint and build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+          npx playwright install --with-deps chromium webkit
+      - name: Chromium and WebKit browser regressions
+        working-directory: frontend
+        run: |
+          npx playwright test --config=playwright.config.mjs --workers=2
+          npm run smoke:routes -- --local
+      - name: Real PostgreSQL 16, two workers, migration and browser network failures
+        env:
+          NOTMARK_QA_REAL_BROWSER: '1'
+        run: |
+          command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+          python3 -u tests/smoke_pilot.py
