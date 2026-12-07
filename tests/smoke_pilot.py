@@ -251,13 +251,18 @@ def run():
                                 contentType=content,priority=tier)
                     if qty is not None: fields['questionCount']=qty
                     saved=api(request_path,fields,buyer)
+                    db_prices=sql("""SELECT "SuggestedMinPrice","SuggestedMaxPrice" FROM "NoteRequests"
+                        WHERE "Id"=:'id'::uuid;""",id=saved['id'])
+                    saved_db_min,saved_db_max=map(Decimal,db_prices.split('|'))
                     for field,lower,base_amount in (
                         ('min','suggestedMinPrice',base_min),
                         ('max','suggestedMaxPrice',base_max)):
                         expected=(base_amount*tier_factor).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)
                         actual_quote=Decimal(str(quote[field]))
                         actual_saved=Decimal(str(saved[lower]))
-                        assert actual_quote==expected==actual_saved, (tier,content,qty,field,expected,actual_quote,actual_saved)
+                        actual_db=saved_db_min if field=='min' else saved_db_max
+                        assert actual_quote==expected==actual_saved==actual_db, (
+                            tier,content,qty,field,expected,actual_quote,actual_saved,actual_db)
             print('PASS: C3 all 21 quote/create cent-rounding combinations')
             progress_path=request_path+'/progress?requestId='+rq['id']
             ready_path=request_path+'/'+rq['id']+'/ready-notes'
