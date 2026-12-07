@@ -227,13 +227,13 @@ export default function StudentMarketplacePage() {
       return;
     }
 
-    if (!pdfFile) {
-      setError(
-        "Göndereceğiniz PDF dosyasını seçin."
-      );
-
+    const fileError = validateUploadPdf(pdfFile);
+    if (fileError) {
+      setError(fileError);
       return;
     }
+    // Keep TypeScript's non-null narrowing after the user-facing validator.
+    if (!pdfFile) return;
 
     setSubmitting(true);
     setError("");
@@ -557,7 +557,11 @@ export default function StudentMarketplacePage() {
                 onChange={(
                   event
                 ) =>
-                  { setPdfFile(event.target.files?.[0] ?? null); setError(""); }
+                  {
+                    const file = event.target.files?.[0] ?? null;
+                    setPdfFile(file);
+                    setError(file ? validateUploadPdf(file) : "");
+                  }
                 }
                 required
               />
@@ -643,6 +647,15 @@ function getContentTypeLabel(
     default:
       return contentType;
   }
+}
+
+/** E3: Client precheck saves network requests. Server still verifies the actual PDF bytes. */
+function validateUploadPdf(file: File | null): string {
+  if (!file) return "Göndereceğiniz PDF dosyasını seçin.";
+  if (file.size === 0) return "Seçilen dosya boş. Dolu bir PDF dosyası seçin.";
+  // Do not require MIME: iOS/Safari and exported files may have an empty MIME field.
+  if (!/\.pdf$/i.test(file.name)) return "Yalnızca .pdf uzantılı dosyalar yüklenebilir.";
+  return "";
 }
 
 function formatFileSize(
