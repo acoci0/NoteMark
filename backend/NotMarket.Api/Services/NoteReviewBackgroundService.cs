@@ -25,9 +25,35 @@ public sealed class NoteReviewBackgroundService(
                 logger.LogError(ex, "Bekleyen not incelemeleri geri alınamadı.");
             }
 
+            var nextSweep = DateTimeOffset.UtcNow.AddSeconds(30);
             while (!stoppingToken.IsCancellationRequested)
             {
-                var id = await queue.DequeueAsync(stoppingToken);
+                var now = DateTimeOffset.UtcNow;
+                if (now >= nextSweep)
+                {
+                    nextSweep = now.AddSeconds(30);
+                    try
+                    {
+                        await RecoverAsync(stoppingToken, startup: false);
+                    }
+                    catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                    {
+                        logger.LogWarning(ex, "Sıraya ulaşmayan notlar tekrar kontrol edilemedi.");
+                    }
+                    continue;
+                }
+
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                wait.CancelAfter(nextSweep - now);
+                Guid id;
+                try
+                {
+                    id = await queue.DequeueAsync(wait.Token);
+                }
+                catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
+                {
+                    continue;
+                }
                 await ProcessAsync(id, recoverInterrupted: false, stoppingToken);
             }
         }
@@ -36,16 +62,18 @@ public sealed class NoteReviewBackgroundService(
         }
     }
 
-    private async Task RecoverAsync(CancellationToken ct)
+    private async Task RecoverAsync(CancellationToken ct, bool startup = true)
     {
         List<Guid> ids;
         await using (var scope = scopeFactory.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            ids = await db.NoteSubmissions.AsNoTracking()
-                .Where(x => x.Status == NoteSubmissionStatus.Uploaded ||
-                            x.Status == NoteSubmissionStatus.AiReview)
-                .OrderBy(x => x.CreatedAt)
+            var cutoff = DateTimeOffset.UtcNow.AddSeconds(-30);
+            var candidates = db.NoteSubmissions.AsNoTracking().Where(x =>
+                startup
+                    ? x.Status == NoteSubmissionStatus.Uploaded || x.Status == NoteSubmissionStatus.AiReview
+                    : x.Status == NoteSubmissionStatus.Uploaded && x.CreatedAt <= cutoff);
+            ids = await candidates.OrderBy(x => x.CreatedAt)
                 .Select(x => x.Id)
                 .ToListAsync(ct);
         }
@@ -55,7 +83,7 @@ public sealed class NoteReviewBackgroundService(
         foreach (var id in ids)
         {
             ct.ThrowIfCancellationRequested();
-            await ProcessAsync(id, recoverInterrupted: true, ct);
+            await ProcessAsync(id, recoverInterrupted: startup, ct);
         }
     }
 

@@ -734,9 +734,14 @@ namespace NotMarket.Api.Migrations
 
                     b.HasIndex("RequestId");
 
+                    b.HasIndex("Status");
+
                     b.HasIndex("SellerId");
 
-                    b.HasIndex("Status");
+                    b.HasIndex("SellerId", "RequestId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_NoteSubmissions_ActiveSellerRequest")
+                        .HasFilter("\"Status\" IN ('Uploaded','AiReview','ManualReview','Approved','PdfGeneration','PdfGenerating','PdfGenerationFailed')");
 
                     b.HasIndex("Status", "CreatedAt");
 
@@ -746,6 +751,33 @@ namespace NotMarket.Api.Migrations
 
                             t.HasCheckConstraint("CK_NoteSubmissions_SalePrice", "\"SalePrice\" IS NULL OR \"SalePrice\" > 0");
                         });
+                });
+
+            modelBuilder.Entity("NotMarket.Api.Domain.NoteSubmissionAttempt", b =>
+                {
+                    b.Property<Guid>("SellerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Key")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("SubmissionId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("SellerId", "RequestId", "Key");
+
+                    b.HasIndex("RequestId");
+
+                    b.HasIndex("SubmissionId")
+                        .IsUnique();
+
+                    b.ToTable("NoteSubmissionAttempts");
                 });
 
             modelBuilder.Entity("NotMarket.Api.Domain.Order", b =>
@@ -1078,6 +1110,28 @@ namespace NotMarket.Api.Migrations
                     b.Navigation("Request");
 
                     b.Navigation("Seller");
+                });
+
+            modelBuilder.Entity("NotMarket.Api.Domain.NoteSubmissionAttempt", b =>
+                {
+                    b.HasOne("NotMarket.Api.Domain.NoteRequest", null)
+                        .WithMany()
+                        .HasForeignKey("RequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("NotMarket.Api.Domain.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("SellerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("NotMarket.Api.Domain.NoteSubmission", "Submission")
+                        .WithOne()
+                        .HasForeignKey("NotMarket.Api.Domain.NoteSubmissionAttempt", "SubmissionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Submission");
                 });
 
             modelBuilder.Entity("NotMarket.Api.Domain.Order", b =>
