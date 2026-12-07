@@ -45,13 +45,19 @@ jobs:
           dotnet build backend/NotMarket.Api -c Release
           dotnet tool install dotnet-ef --tool-path "${RUNNER_TEMP}/ef" --version 10.0.10
           "${RUNNER_TEMP}/ef/dotnet-ef" migrations has-pending-model-changes --project backend/NotMarket.Api --configuration Release --no-build
-      - name: Frontend install, lint and build
+      - name: Install locked frontend dependencies
+        working-directory: frontend
+        timeout-minutes: 4
+        run: npm ci --no-audit --no-fund --prefer-offline --fetch-retries=1 --fetch-timeout=45000
+      - name: Frontend lint and build
         working-directory: frontend
         run: |
-          npm ci
           npm run lint
           npm run build
-          npx playwright install --with-deps chromium webkit
+      - name: Provision Chromium and WebKit
+        working-directory: frontend
+        timeout-minutes: 6
+        run: npx playwright install --with-deps chromium webkit
       - name: Chromium and WebKit browser regressions
         working-directory: frontend
         run: |
