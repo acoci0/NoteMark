@@ -66,20 +66,47 @@ export default function StudentPurchasesPage() {
 
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({});
+  const [cancelRefreshError, setCancelRefreshError] = useState<string | null>(null);
+  const [confirmedCancelled, setConfirmedCancelled] = useState<Record<string, true>>({});
+  const [refreshingOrders, setRefreshingOrders] = useState(false);
+
+  // K2: successful cancellation must never be mistaken for a failed POST.
+  // The GET retry below never calls the cancellation endpoint.
+  const refreshOrders = async () => {
+    setRefreshingOrders(true);
+    try {
+      const response = await studentApi.get<Order[]>("/orders");
+      setOrders(response.data);
+      setCancelRefreshError(null);
+      setError("");
+    } catch {
+      setCancelRefreshError("İptal gerçekleşti ancak liste güncellenemedi. Yalnızca listeyi yeniden yükleyebilirsiniz.");
+    } finally {
+      setRefreshingOrders(false);
+    }
+  };
 
   const cancelOrder = async (order: Order) => {
+    if (cancellingId || confirmedCancelled[order.id]) return;
     if (!window.confirm("Bu siparişi iptal etmek istiyor musunuz?")) return;
     setCancellingId(order.id);
     setError("");
+    setCancelRefreshError(null);
     try {
-      await studentApi.post("/orders/" + order.id + "/cancel");
-      const response = await studentApi.get<Order[]>("/orders");
-      setOrders(response.data);
+      await studentApi.post(`/orders/${order.id}/cancel`);
     } catch (requestError) {
-      setError(getErrorMessage(requestError, "Sipariş durumu güncellenemedi."));
-    } finally {
+      // POST failed: no success message and do not mutate local status.
+      setError(getErrorMessage(requestError, "Sipariş iptali tamamlanamadı."));
       setCancellingId(null);
+      return;
     }
+    setConfirmedCancelled((current) => ({ ...current, [order.id]: true }));
+    // Optimistically reflect the successful POST even if the subsequent GET fails.
+    setOrders((current) => current.map((entry) => entry.id === order.id
+      ? { ...entry, status: "Cancelled", cancelledAt: new Date().toISOString() }
+      : entry));
+    await refreshOrders();
+    setCancellingId(null);
   };
 
   useEffect(() => {
@@ -203,8 +230,23 @@ export default function StudentPurchasesPage() {
       </header>
 
       {error && (
-        <div className="note-request-message note-request-message--error">
+        <div className="note-request-message note-request-message--error" role="alert">
           {error}
+        </div>
+      )}
+      {Object.keys(confirmedCancelled).length > 0 && (
+        <div className="note-request-message" role="status">
+          Sipariş iptali sunucu tarafından onaylandı.
+          {cancelRefreshError && (
+            <>
+              <p>{cancelRefreshError}</p>
+              <button type="button" className="secondary-button"
+                disabled={refreshingOrders}
+                onClick={() => void refreshOrders()}>
+                {refreshingOrders ? "Liste yenileniyor..." : "Listeyi yeniden dene"}
+              </button>
+            </>
+          )}
         </div>
       )}
 
