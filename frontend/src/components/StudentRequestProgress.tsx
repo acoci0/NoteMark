@@ -41,10 +41,16 @@ export default function StudentRequestProgressPanel({
   useEffect(() => {
     if (!open || !readyAt) return;
     const controller = new AbortController();
+    // F2: hide stale results/errors as soon as this request is refreshed.
+    setError(false);
+    setNotes(null);
     studentApi.get<StudentReadyNote[]>(`/student/note-requests/${requestId}/ready-notes`, {
       signal: controller.signal,
     }).then(({ data }) => {
-      if (!controller.signal.aborted) setNotes(data);
+      if (!controller.signal.aborted) {
+        setError(false);
+        setNotes(data);
+      }
     }).catch(() => {
       if (!controller.signal.aborted) setError(true);
     });
@@ -102,6 +108,7 @@ function NotePreviewDialog({ requestId, note, close }: {
   const titleId = useId();
   const [preview, setPreview] = useState<{ url: string; count: number } | null>(null);
   const [error, setError] = useState("");
+  const [retryAllowed, setRetryAllowed] = useState(true);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -118,6 +125,9 @@ function NotePreviewDialog({ requestId, note, close }: {
     const controller = new AbortController();
     let url: string | undefined;
     async function load() {
+      setError("");
+      setRetryAllowed(true);
+      setPreview(null);
       try {
         const response = await studentApi.get<Blob>(
           `/student/note-requests/${requestId}/ready-notes/${note.id}/preview`,
@@ -133,11 +143,22 @@ function NotePreviewDialog({ requestId, note, close }: {
           let reason = "Bu not için önizleme oluşturulamıyor.";
           try {
             const body = JSON.parse(await (err.response.data as Blob).text()) as { pageCount?: number };
-            if (body.pageCount === 1) reason = "Bu not tek sayfa. Tam içeriği paylaşmamak için önizleme gösterilmiyor.";
+            if (body.pageCount === 1) {
+              reason = "Bu not tek sayfa. Tam içeriği paylaşmamak için önizleme gösterilmiyor.";
+              setRetryAllowed(false);
+            }
           } catch { /* Keep the generic message if the response cannot be read. */ }
           if (!controller.signal.aborted) setError(reason);
+        } else if (isAxiosError(err) && (err.response?.status === 403 || err.response?.status === 404)) {
+          // Do not reveal whether a restricted note exists.
+          setRetryAllowed(false);
+          setError("Bu içerik görüntülenemiyor. Erişim durumunuzu kontrol edin veya destekle iletişime geçin.");
+        } else if (isAxiosError(err) && err.response?.status === 429) {
+          setError("Önizleme hizmeti yoğun. Kısa bir süre sonra yeniden deneyin.");
+        } else if (isAxiosError(err) && err.response?.status === 503) {
+          setError("Önizleme hizmetine şu anda ulaşılamıyor. Bağlantınızı kontrol edip yeniden deneyin.");
         } else {
-          setError("Önizleme şu anda açılamıyor. Notun erişimini ve bağlantınızı kontrol edip yeniden deneyin.");
+          setError("Önizleme şu anda açılamıyor. Bağlantınızı kontrol edip yeniden deneyin.");
         }
       }
     }
@@ -165,7 +186,7 @@ function NotePreviewDialog({ requestId, note, close }: {
       <iframe src={preview.url + "#toolbar=0"} title={`${note.title}: örnek PDF sayfası`} />
     </> : error ? <>
       <p role="alert">{error}</p>
-      {!error.startsWith("Bu not tek sayfa") && <button className="secondary-button" type="button"
+      {retryAllowed && <button className="secondary-button" type="button"
         onClick={() => { setError(""); setAttempt(attempt + 1); }}>Tekrar dene</button>}
     </> : <p role="status">Örnek PDF sayfası hazırlanıyor…</p>}
   </dialog>;
