@@ -2826,6 +2826,7 @@ export default function StudentProfilePage() {
 
                 <input
                   name="notmarket-document-issue-date"
+                  aria-describedby="notmark-document-date-help"
                   type="date"
                   value={documentIssueDate}
                   min={
@@ -2842,6 +2843,10 @@ export default function StudentProfilePage() {
                   }
                   required
                 />
+                <small id="notmark-document-date-help">
+                  Belgenin üzerinde yazan <strong>düzenlenme / veriliş tarihini</strong> seçin.
+                  Başvuru günü veya kayıt tarihi değil; bugün ile son 30 gün arasındaki tarih olmalı.
+                </small>
               </label>
             </div>
 
@@ -3005,6 +3010,24 @@ function VerificationCard({
             status={item.status}
           />
         </div>
+
+        {item.status === "Pending" && (
+          <p className="student-verification-next-step" role="status">
+            Başvurunuz incelemede. Yeniden belge göndermeniz gerekmiyor;
+            karar verildiğinde durum burada güncellenecek.
+          </p>
+        )}
+        {item.status === "Approved" && (
+          <p className="student-verification-next-step">
+            Doğrulama onaylandı. İlgili bölüm için öğrenci işlemlerinize devam edebilirsiniz.
+          </p>
+        )}
+        {item.status === "Rejected" && (
+          <p className="student-verification-next-step">
+            Başvuru reddedildi. Varsa aşağıdaki gerekçeyi inceleyin;
+            Karara İtiraz Et ile itiraz edebilir veya kaydı silip yeni bir belge yükleyebilirsiniz.
+          </p>
+        )}
 
         <div className="student-verification-meta">
           <span>
