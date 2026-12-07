@@ -7,6 +7,7 @@ on:
       - 'frontend/**'
       - '.github/workflows/pilot-ui-regressions.yml'
       - 'scripts/postdeploy_frontend_smoke.py'
+      - '.github/workflows/deploy-frontend.yml'
 
 permissions:
   contents: read
@@ -28,11 +29,12 @@ jobs:
           npm ci
           npm run lint
           npm run build
-      - name: Install isolated Playwright test runner and browsers
+      - name: Install Playwright Chromium and WebKit from locked frontend dependencies
         working-directory: frontend
-        run: |
-          npm install --no-save @playwright/test
-          npx playwright install --with-deps chromium webkit
+        run: npx playwright install --with-deps chromium webkit
       - name: Browser regression (desktop Chromium + mobile WebKit)
         working-directory: frontend
         run: npx playwright test --config=playwright.config.mjs
+      - name: N2 local Chromium smoke (real route DOM and built JS/CSS)
+        working-directory: frontend
+        run: npm run smoke:routes -- --local
