@@ -704,6 +704,12 @@ namespace NotMarket.Api.Migrations
                     b.Property<Guid>("RequestId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ReviewLeaseExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReviewLeaseId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("ReviewNote")
                         .HasMaxLength(800)
                         .HasColumnType("character varying(800)");
@@ -734,9 +740,9 @@ namespace NotMarket.Api.Migrations
 
                     b.HasIndex("RequestId");
 
-                    b.HasIndex("Status");
-
                     b.HasIndex("SellerId");
+
+                    b.HasIndex("Status");
 
                     b.HasIndex("SellerId", "RequestId")
                         .IsUnique()

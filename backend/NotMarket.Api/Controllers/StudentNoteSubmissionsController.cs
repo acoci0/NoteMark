@@ -465,10 +465,10 @@ public sealed class StudentNoteSubmissionsController(
             });
         }
 
-        // A keyless older client still gets the database concurrency guard.
-        // Updated clients must send a UUID and retain it until reconciled.
-        var key = Guid.NewGuid();
-        if (rawKey is not null && (!Guid.TryParseExact(rawKey, "D", out key) || key == Guid.Empty))
+        if (string.IsNullOrWhiteSpace(rawKey))
+            return BadRequest(new { message = "PDF göndermek için sayfayı yenileyip tekrar deneyin.",
+                code = "idempotency_key_required" });
+        if (!Guid.TryParseExact(rawKey, "D", out var key) || key == Guid.Empty)
             return BadRequest(new { message = "Geçersiz gönderim anahtarı." });
 
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);

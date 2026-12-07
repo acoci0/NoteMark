@@ -331,6 +331,7 @@ builder.Services.AddSingleton<
 /*
  * Kuyruktaki notları arka planda işler.
  */
+builder.Services.AddSingleton<NoteReviewLease>();
 builder.Services.AddHostedService<
     NoteReviewBackgroundService>();
 builder.Services.AddHostedService<NoteRequestExpiryService>();

@@ -93,6 +93,10 @@ public sealed class NoteSubmission
     public DateTimeOffset CreatedAt { get; set; } =
         DateTimeOffset.UtcNow;
 
+    public Guid? ReviewLeaseId { get; set; }
+
+    public DateTimeOffset? ReviewLeaseExpiresAt { get; set; }
+
     public ICollection<NoteAiReview> AiReviews { get; set; } =
         [];
 
