@@ -242,6 +242,38 @@ def run():
             api(request_path+'/marketplace?priority=bad',token=seller,ok=(400,))
             api(request_path,dict(dated,topic='Bozuk QA',priority='bad'),buyer,ok=(400,))
             print('PASS: priority quotes, durations, matching seller filters and board order')
+            # C3: real endpoint: every quote must match the persisted request to a cent.
+            # decimal.Round in the API uses MidpointRounding.AwayFromZero.
+            from decimal import Decimal, ROUND_HALF_UP
+            rules={'Normal': Decimal('1'), 'Urgent': Decimal('1.25'), 'Priority': Decimal('1.50')}
+            questions={10: Decimal('1'),15: Decimal('1.10'),20: Decimal('1.20'),
+                       25: Decimal('1.30'),30: Decimal('1.40')}
+            cases=[('NoteOnly',None,Decimal('90'),Decimal('140')),
+                   ('DetailedSummary',None,Decimal('100'),Decimal('150'))]
+            cases.extend(('StudyQuestions',qty,Decimal('90')*qm,Decimal('140')*qm)
+                         for qty,qm in questions.items())
+            for tier,tier_factor in rules.items():
+                for content,qty,base_min,base_max in cases:
+                    params={'contentType':content,'priority':tier}
+                    if qty is not None: params['questionCount']=qty
+                    quote=api(request_path+'/quote?'+urllib.parse.urlencode(params),token=buyer)
+                    fields=dict(dated,topic=f'C3-{tier}-{content}-{qty or 0}',
+                                contentType=content,priority=tier)
+                    if qty is not None: fields['questionCount']=qty
+                    saved=api(request_path,fields,buyer)
+                    db_prices=sql("""SELECT "SuggestedMinPrice","SuggestedMaxPrice" FROM "NoteRequests"
+                        WHERE "Id"=:'id'::uuid;""",id=saved['id'])
+                    saved_db_min,saved_db_max=map(Decimal,db_prices.split('|'))
+                    for field,lower,base_amount in (
+                        ('min','suggestedMinPrice',base_min),
+                        ('max','suggestedMaxPrice',base_max)):
+                        expected=(base_amount*tier_factor).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)
+                        actual_quote=Decimal(str(quote[field]))
+                        actual_saved=Decimal(str(saved[lower]))
+                        actual_db=saved_db_min if field=='min' else saved_db_max
+                        assert actual_quote==expected==actual_saved==actual_db, (
+                            tier,content,qty,field,expected,actual_quote,actual_saved,actual_db)
+            print('PASS: C3 all 21 quote/create cent-rounding combinations')
             progress_path=request_path+'/progress?requestId='+rq['id']
             ready_path=request_path+'/'+rq['id']+'/ready-notes'
             def progress():

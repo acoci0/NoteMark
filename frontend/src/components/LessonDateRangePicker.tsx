@@ -44,9 +44,10 @@ function display(range: DateRange) {
   return `${first.format(from)} – ${fullFormat.format(to)}`;
 }
 
-export default function LessonDateRangePicker({ value, onChange }: {
+export default function LessonDateRangePicker({ value, onChange, error }: {
   value: DateRange | null;
   onChange: (value: DateRange) => void;
+  error?: string;
 }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -193,6 +194,7 @@ export default function LessonDateRangePicker({ value, onChange }: {
     }}>
     <button ref={trigger} className="lesson-range__trigger" type="button" aria-expanded={open}
       aria-haspopup="dialog" aria-controls={open ? id : undefined}
+      aria-invalid={Boolean(error)} aria-describedby={error ? `${id}-error` : undefined}
       onClick={() => {
         if (open) close();
         else {
@@ -206,6 +208,7 @@ export default function LessonDateRangePicker({ value, onChange }: {
       <span>{value ? display(value) : "Aralığı belirle"}</span>
       <ChevronDown className="lesson-range__chevron" aria-hidden="true" size={16} />
     </button>
+    {error && <p id={`${id}-error`} className="lesson-range__error" role="alert">{error}</p>}
     {open && <section ref={calendar} popover="manual" className="lesson-range__calendar student-ready-fade"
       role="dialog" id={id} aria-label="Ders tarihi aralığı">
       <div className="lesson-range__calendar-content">
@@ -234,7 +237,9 @@ export default function LessonDateRangePicker({ value, onChange }: {
         })}
       </div>
       <div className="lesson-range__footer">
-        <span role="status">{first ? "Daha sonraki bir günü seç." : "Aralık için iki gün seç."}</span>
+        <span role="status" aria-live="polite" aria-atomic="true">{first
+          ? `Başlangıç: ${dayFormat.format(parse(first))}. Bitiş için daha sonraki bir günü seçin.`
+          : "Aralık için iki gün seç."}</span>
         {first && <button type="button" onClick={() => {
           setFirst("");
           focusDate(parse(first));
