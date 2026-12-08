@@ -15,3 +15,28 @@ Kaynak: NotMark-Gorev-Analizi.pdf, sayfa 7. PR #15 üzerine bağımlı: PR #15, 
 - Backend smoke: pending (local PostgreSQL smoke not run)
 - Log (repo dışında): /Users/abdussamedcoci/Desktop/NotMark/planor-price-20261207-181810-31730-tests.log
 - Production/staging veri aktarımı: yapılmadı.
+
+
+## 9 Aralik 2026 yeniden dogrulama
+
+- PR #15 ile cakismasiz hizalama tamamlandi.
+- Test edilen kaynak commit: 8a5f67227f5358647f0b00d7c9f63b272fe57029.
+- C3 tarayici kabul testleri: 2/2 PASS.
+- Desktop Chromium: PASS.
+- Mobil WebKit: PASS.
+- Genel Playwright regresyonu: 36/36 PASS.
+- N2 Route Smoke: 2/2 PASS.
+- ESLint: 0 hata, 9 mevcut uyari.
+- TypeScript ve Vite build: PASS.
+- Temiz kaynak snapshot backend build: PASS.
+- Gercek ASP.NET API ve PostgreSQL 16: PASS.
+- 21/21 fiyat kombinasyonunda teklif, create yaniti
+  ve veritabani tutarliligi dogrulandi.
+- Backend smoke regresyonlarinin tamami basarili.
+- PostgreSQL gecici Docker container kullanildi.
+- OpenAI stub ve PDF compiler fixture kullanildi.
+- Tarayici testleri mock API ile ayri calistirildi.
+- Yerel yinelenen .cs dosyalari Git kapsaminda degil.
+- PR #18, PR #15 dalini hedeflemeye devam ediyor.
+- Mevcut main hedefli CI bu stacked PR icin tetiklenmeyebilir.
+- Production ve staging ortamlarina mudahele edilmedi.
