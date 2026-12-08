@@ -23,3 +23,24 @@ Her senaryo Chromium ve WebKit'te çalışır. Ayrıca tüm PR #14 Playwright se
 - npx playwright test: PASS (mevcut PR #14 testleri + B1/B2 senaryoları, Chromium + WebKit)
 - Log: /Users/abdussamedcoci/Desktop/NotMark/planor-form-20261207-180928-29971-tests.log (yerel, repo dışında)
 - Gerçek staging/production PDF denemesi: **yapılmadı**.
+
+
+## 8 Aralik 2026 yeniden dogrulama
+
+- Guncel main ile cakismasiz hizalama tamamlandi.
+- B1/B2 kabul testleri: 8/8 PASS.
+- Desktop Chromium: 4/4 PASS.
+- Mobil WebKit: 4/4 PASS.
+- Klavye ile baslangic ve bitis tarihi secimi dogrulandi.
+- Eksik tarih araliginda POST engellendi.
+- Tarih tamamlaninca hata temizlendi.
+- Konu, ders ve ek not bilgileri korundu.
+- ESLint: 0 hata, 9 mevcut uyari.
+- TypeScript ve Vite build: PASS.
+- Genel Playwright regresyonu: PASS.
+- N2 yerel route smoke: PASS.
+- npm audit: 12 bildirim; ayri guvenlik incelemesi gerekli.
+- Gercek ekran okuyucu kullanici testi yapilmadi.
+- Testler mock API kullanir.
+- GitHub Actions dogrulamasi bekliyor.
+- Production deployment ve main merge yapilmadi.

@@ -3,7 +3,7 @@ namespace NotMarket.Api.Services;
 public interface INoteDocumentStorage
 {
     Task<string> SaveOriginalAsync(
-        Guid sellerId,
+        string relativePath,
         IFormFile file,
         CancellationToken cancellationToken);
 
@@ -19,4 +19,10 @@ public interface INoteDocumentStorage
     Task DeleteAsync(
         string relativePath,
         CancellationToken cancellationToken);
+}
+
+internal static class NoteOriginalPath
+{
+    public static string ForAttempt(Guid sellerId, Guid requestId, Guid key) =>
+        $"original/{sellerId:D}/{requestId:N}/{key:N}.pdf";
 }
