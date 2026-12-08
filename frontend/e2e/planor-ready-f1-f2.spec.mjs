@@ -138,3 +138,71 @@ test('F2: talep değişiminde önceki talebin geciken sonucu yeni listede görü
   await expect(page.getByRole('heading',{name:'Hazır Cebir Notu'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Hazır Analiz Notu'})).toHaveCount(0);
 });
+
+test('F2: refresh failure preserves successful results', async ({ page }) => {
+  let calls = 0;
+  let releaseRefresh;
+
+  const pendingRefresh = new Promise(resolve => {
+    releaseRefresh = resolve;
+  });
+
+  await setup(page, {
+    notes: async route => {
+      calls++;
+
+      if (calls === 1) {
+        return json(route, [readyNote()]);
+      }
+
+      if (calls === 2) {
+        await pendingRefresh;
+        return json(route, { message: 'unavailable' }, 503);
+      }
+
+      return json(route, [readyNote(otherNoteId)]);
+    },
+  });
+
+  await page.goto(`/student/note-requests?talep=${requestId}`);
+
+  const panel = page.locator('.request-progress');
+  const oldNote = panel.getByRole('heading', {
+    name: 'Hazır Analiz Notu',
+  });
+
+  await expect(oldNote).toBeVisible();
+
+  await panel.getByRole('button', {
+    name: 'Hazır notları yenile',
+  }).click();
+
+  try {
+    await expect(panel.getByText(
+      'Hazır notlar güncelleniyor…'
+    )).toBeVisible();
+
+    await expect(oldNote).toBeVisible();
+  } finally {
+    releaseRefresh();
+  }
+
+  await expect(panel.getByRole('alert')).toContainText(
+    'Son başarılı sonuçlar gösteriliyor.'
+  );
+
+  await expect(oldNote).toBeVisible();
+
+  await panel.getByRole('button', {
+    name: 'Tekrar dene',
+  }).click();
+
+  await expect(panel.getByRole('heading', {
+    name: 'Hazır Cebir Notu',
+  })).toBeVisible();
+
+  await expect(oldNote).toHaveCount(0);
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+
+  expect(calls).toBe(3);
+});

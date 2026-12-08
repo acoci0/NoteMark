@@ -22,17 +22,24 @@ const contentLabels: Record<StudentReadyNote["contentType"], string> = {
 const date = new Intl.DateTimeFormat("tr-TR", { dateStyle: "medium" });
 const price = new Intl.NumberFormat("tr-TR", { style: "currency", currency: "TRY" });
 
-export default function StudentRequestProgressPanel({
-  requestId, progress, failed, initiallyOpen = false,
-}: {
+type ProgressPanelProps = {
   requestId: string;
   progress?: StudentRequestProgress;
   failed: boolean;
   initiallyOpen?: boolean;
-}) {
+};
+
+export default function StudentRequestProgressPanel(props: ProgressPanelProps) {
+  return <RequestProgressContent key={props.requestId} {...props} />;
+}
+
+function RequestProgressContent({
+  requestId, progress, failed, initiallyOpen = false,
+}: ProgressPanelProps) {
   const [open, setOpen] = useState(initiallyOpen);
   const [notes, setNotes] = useState<StudentReadyNote[] | null>(null);
   const [error, setError] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<StudentReadyNote | null>(null);
   const notesId = useId();
@@ -41,9 +48,9 @@ export default function StudentRequestProgressPanel({
   useEffect(() => {
     if (!open || !readyAt) return;
     const controller = new AbortController();
-    // F2: hide stale results/errors as soon as this request is refreshed.
+    // Preserve the last successful list during same-request refreshes.
     setError(false);
-    setNotes(null);
+    setLoading(true);
     studentApi.get<StudentReadyNote[]>(`/student/note-requests/${requestId}/ready-notes`, {
       signal: controller.signal,
     }).then(({ data }) => {
@@ -53,6 +60,8 @@ export default function StudentRequestProgressPanel({
       }
     }).catch(() => {
       if (!controller.signal.aborted) setError(true);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
   }, [open, requestId, readyAt, attempt]);
@@ -70,17 +79,28 @@ export default function StudentRequestProgressPanel({
       <p>{detail}</p>
       {progress.stage === "Ready" && <>
         <button className="secondary-button" type="button" aria-expanded={open} aria-controls={open ? notesId : undefined}
-          onClick={() => { setError(false); setNotes(null); setOpen(!open); }}>
+          onClick={() => setOpen(current => !current)}>
           <FileCheck2 size={16} aria-hidden="true" /> {open ? "Hazır notları gizle" : "Hazır notları gör"}
         </button>
         {open && <div className="request-preview-list" id={notesId}>
-          {error ? <div role="alert">
-            <p>Hazır notlar yüklenemedi.</p>
+          {loading && notes !== null &&
+            <p role="status">Hazır notlar güncelleniyor…</p>}
+          {error && <div role="alert">
+            <p>{notes === null
+              ? "Hazır notlar yüklenemedi."
+              : "Hazır notlar güncellenemedi. Son başarılı sonuçlar gösteriliyor."}</p>
             <button className="secondary-button" type="button" onClick={() => {
               setError(false);
-              setAttempt(attempt + 1);
+              setAttempt(current => current + 1);
             }}>Tekrar dene</button>
-          </div> : notes === null ? <p role="status">Notlar yükleniyor…</p>
+          </div>}
+          {notes !== null && !error &&
+            <button className="secondary-button" type="button"
+              disabled={loading}
+              onClick={() => setAttempt(current => current + 1)}>
+              Hazır notları yenile
+            </button>}
+          {notes === null ? (!error && <p role="status">Notlar yükleniyor…</p>)
             : notes.length === 0 ? <p>Şu anda görüntülenebilir not yok.</p>
               : notes.map((note) => <article className="request-preview-card" key={note.id}>
                 <div>

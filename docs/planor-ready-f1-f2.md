@@ -14,3 +14,25 @@ Kaynak: NotMark-Gorev-Analizi.pdf, sayfa 10. Bağımlılık: PR #14 `21ef6923463
 - Backend smoke: not applicable
 - Log (repo dışında): /Users/abdussamedcoci/Desktop/NotMark/planor-ready-20261207-181724-31338-tests.log
 - Production/staging veri aktarımı: yapılmadı.
+
+
+## 8 Aralik 2026 yeniden dogrulama
+
+- Main ile cakismasiz hizalama tamamlandi.
+- F1/F2 kabul testleri: 18/18 PASS.
+- Desktop Chromium: 9/9 PASS.
+- Mobil WebKit: 9/9 PASS.
+- 429, 503, 403, 404 ve 422 durumlari dogrulandi.
+- Ilk yukleme hatasi ve yenileme hatasi ayristirildi.
+- Yenileme sirasinda mevcut kartlar korunuyor.
+- Yenileme basarisiz olursa son basarili liste korunuyor.
+- Basarili retry listeyi guncelliyor ve hatayi temizliyor.
+- Talep degisiminde state izolasyonu uygulandi.
+- ESLint: 0 hata, 9 mevcut uyari.
+- TypeScript ve Vite build: PASS.
+- Genel Playwright regresyonu: PASS.
+- N2 yerel route smoke: PASS.
+- Testlerde mock API kullanildi.
+- Gercek PDF goruntuleme ve staging testi yapilmadi.
+- GitHub Actions dogrulamasi bekliyor.
+- Main merge ve production deployment yapilmadi.
