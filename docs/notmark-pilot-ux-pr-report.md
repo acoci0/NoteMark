@@ -53,3 +53,12 @@
 - Yerel eski Git nesne deposunda pack dosyasi okuma hatasi goruldu. Bu nedenle sadece test edilmis 14 dosya, GitHub `main` dalinin birebir ayni SHA'sindan olusturulan temiz bir klona aktarıldi. Eski calisma klasorune dokunulmadi.
 - Bu transferden sonra yeni klonda browser suite ve build yeniden calistirilmadi; ilgili 14 dosya birebir kopya olarak dogrulandi.
 - Production ve gercek backend uzerinde test yapilmadi. Merge / deploy icin ayri onay gerekir.
+
+## N2 follow-up — reproducible Chromium smoke
+
+- Browser script moved using Git from `scripts/postdeploy_ui_smoke.mjs` to `frontend/scripts/postdeploy_ui_smoke.mjs` to resolve `@playwright/test` from `frontend/node_modules`.
+- `@playwright/test` is now a pinned devDependency in frontend's package-lock; `npm ci` and `require.resolve('@playwright/test')` verify clean installation. No workflow uses `npm install --no-save`.
+- The **exact local predeploy command** is `cd frontend && npm run smoke:routes -- --local` in both the pilot CI and the production workflow's predeploy stage. It launches headless Chromium against the built Vite preview.
+- Local smoke uses synthetic auth and intercepted API only: asserts actual `Not İste` and `Talep Panosu` headings, a form input/board card, and nonempty JS/CSS with valid MIME; it never writes to production.
+- Postdeploy command is `cd frontend && npm run smoke:routes -- https://ashy-ocean-0d3e11303.3.azurestaticapps.net`. Protected routes are either confirmed as the target screens, or verified through the student login **gate** (reported separately; not proof of authenticated screen in production).
+- Real staging PDF upload with link loss / response loss and retry stays a **separate, open acceptance criterion**. No deploy, merge, or production test upload is part of this change.

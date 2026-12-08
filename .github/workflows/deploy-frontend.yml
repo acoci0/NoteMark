@@ -37,6 +37,14 @@ jobs:
           npm run lint
           npm run build
 
+      - name: Install Chromium for rendered route smoke
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: N2 local Chromium smoke before deploy
+        working-directory: frontend
+        run: npm run smoke:routes -- --local
+
       - name: Deploy frontend
         uses: Azure/static-web-apps-deploy@v1
         with:
@@ -51,12 +59,6 @@ jobs:
         run: |
           python3 scripts/postdeploy_frontend_smoke.py https://ashy-ocean-0d3e11303.3.azurestaticapps.net
 
-      - name: Install browser for rendered route smoke test
-        working-directory: frontend
-        run: |
-          npm install --no-save --package-lock=false @playwright/test
-          npx playwright install --with-deps chromium
-
       - name: Verify Not Iste, Talep Panosu and login DOM after deployment
         working-directory: frontend
-        run: node ../scripts/postdeploy_ui_smoke.mjs https://ashy-ocean-0d3e11303.3.azurestaticapps.net
+        run: npm run smoke:routes -- https://ashy-ocean-0d3e11303.3.azurestaticapps.net
