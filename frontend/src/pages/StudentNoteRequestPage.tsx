@@ -37,7 +37,7 @@ type ApiErrorResponse = {
 };
 
 type PriceQuote = { min: number; max: number; multiplier: number; durationDays: number };
-const priceNumber = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 });
+const priceNumber = new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const QUESTION_COUNTS =
   [10, 15, 20, 25, 30] as const;
@@ -102,6 +102,8 @@ export default function StudentNoteRequestPage() {
   const [dateMode, setDateMode] = useState<"single" | "range">("single");
   const [singleDate, setSingleDate] = useState("");
   const [lessonRange, setLessonRange] = useState<{ from: string; to: string } | null>(null);
+  const [rangeError, setRangeError] = useState("");
+  const rangeFieldRef = useRef<HTMLDivElement>(null);
   const lessonDateFrom = dateMode === "single" ? singleDate : lessonRange?.from ?? "";
   const lessonDateTo = dateMode === "range" ? lessonRange?.to ?? "" : "";
 
@@ -286,6 +288,7 @@ export default function StudentNoteRequestPage() {
     // State updates are asynchronous: a ref closes the double-click / Enter race.
     if (submissionGate.current || createdRequest) return;
     setError("");
+    setRangeError("");
 
     if (!verificationId) {
       setError(
@@ -311,12 +314,18 @@ export default function StudentNoteRequestPage() {
     }
 
     if (scope === "date" && (!lessonDateFrom || (dateMode === "range" && !lessonDateTo))) {
-      setError(dateMode === "range" ? "Takvimden iki farklı gün seçin." : "Ders tarihini seçin.");
+      if (dateMode === "range") {
+        setRangeError("Takvimden başlangıç ve bitiş günlerini seçin.");
+        rangeFieldRef.current?.querySelector<HTMLButtonElement>(".lesson-range__trigger")?.focus();
+      } else {
+        setError("Ders tarihini seçin.");
+      }
       return;
     }
 
     if (scope === "date" && dateMode === "range" && lessonDateTo <= lessonDateFrom) {
-      setError("İkinci gün ilk günden sonra olmalı. Aynı gün için Tek gün seçin.");
+      setRangeError("Bitiş günü başlangıç gününden sonra olmalı. Tek gün için Tek gün seçin.");
+      rangeFieldRef.current?.querySelector<HTMLButtonElement>(".lesson-range__trigger")?.focus();
       return;
     }
 
@@ -381,6 +390,7 @@ export default function StudentNoteRequestPage() {
     setDateMode("single");
     setSingleDate("");
     setLessonRange(null);
+    setRangeError("");
     setContentType("NoteOnly");
     setPriority("Normal");
     setQuestionCount(10);
@@ -679,7 +689,7 @@ export default function StudentNoteRequestPage() {
 
               <label className="note-request-field">
                 <span>Notu neye göre istiyorsunuz?</span>
-                <select value={scope} onChange={(event) => setScope(event.target.value === "date" ? "date" : "topic")}>
+                <select value={scope} onChange={(event) => { setScope(event.target.value === "date" ? "date" : "topic"); setRangeError(""); }}>
                   <option value="topic">Konuya göre</option>
                   <option value="date">Ders tarihine göre</option>
                 </select>
@@ -695,7 +705,7 @@ export default function StudentNoteRequestPage() {
                 <>
                   <label className="note-request-field">
                     <span>Tarih seçimi</span>
-                    <select value={dateMode} onChange={(event) => setDateMode(event.target.value === "range" ? "range" : "single")}>
+                    <select value={dateMode} onChange={(event) => { setDateMode(event.target.value === "range" ? "range" : "single"); setRangeError(""); }}>
                       <option value="single">Tek gün</option>
                       <option value="range">Tarih aralığı</option>
                     </select>
@@ -707,7 +717,13 @@ export default function StudentNoteRequestPage() {
                         onChange={(event) => setSingleDate(event.target.value)} required />
                     </label>
                   ) : (
-                    <LessonDateRangePicker value={lessonRange} onChange={setLessonRange} />
+                    <div ref={rangeFieldRef}>
+                      <LessonDateRangePicker
+                        value={lessonRange}
+                        error={rangeError}
+                        onChange={(range) => { setLessonRange(range); setRangeError(""); }}
+                      />
+                    </div>
                   )}
                 </>
               )}
