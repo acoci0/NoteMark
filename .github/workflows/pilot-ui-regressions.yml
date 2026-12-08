@@ -2,7 +2,7 @@ name: NotMark Pilot UX Regression Tests
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'fix/notmark-file-e3-k1-20261207-181003-30347']
     paths:
       - 'frontend/**'
       - '.github/workflows/pilot-ui-regressions.yml'
