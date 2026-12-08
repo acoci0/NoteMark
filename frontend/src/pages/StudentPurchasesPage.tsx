@@ -7,6 +7,7 @@ import {
 
 import {
   useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -66,19 +67,67 @@ export default function StudentPurchasesPage() {
 
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({});
+  const [cancelRefreshError, setCancelRefreshError] = useState<string | null>(null);
+  const [confirmedCancelled, setConfirmedCancelled] = useState<Record<string, true>>({});
+  const [refreshingOrders, setRefreshingOrders] = useState(false);
+  const [cancelConfirmed, setCancelConfirmed] = useState(false);
+  const operationRef = useRef(false);
 
-  const cancelOrder = async (order: Order) => {
-    if (!window.confirm("Bu siparişi iptal etmek istiyor musunuz?")) return;
-    setCancellingId(order.id);
-    setError("");
+  // K2: successful cancellation must never be mistaken for a failed POST.
+  // The GET retry below never calls the cancellation endpoint.
+  const refreshOrders = async () => {
+    setRefreshingOrders(true);
     try {
-      await studentApi.post("/orders/" + order.id + "/cancel");
       const response = await studentApi.get<Order[]>("/orders");
       setOrders(response.data);
+      setCancelRefreshError(null);
+      setError("");
+    } catch {
+      setCancelRefreshError("İptal gerçekleşti ancak liste güncellenemedi. Yalnızca listeyi yeniden yükleyebilirsiniz.");
+    } finally {
+      setRefreshingOrders(false);
+    }
+  };
+
+  const cancelOrder = async (order: Order) => {
+    if (operationRef.current || cancelRefreshError ||
+        cancellingId || confirmedCancelled[order.id]) return;
+    if (!window.confirm("Bu siparişi iptal etmek istiyor musunuz?")) return;
+    operationRef.current = true;
+    setCancelConfirmed(false);
+    setCancellingId(order.id);
+    setError("");
+    setCancelRefreshError(null);
+    try {
+      await studentApi.post(`/orders/${order.id}/cancel`);
     } catch (requestError) {
-      setError(getErrorMessage(requestError, "Sipariş durumu güncellenemedi."));
+      // POST failed: no success message and do not mutate local status.
+      setError(getErrorMessage(requestError, "Sipariş iptali tamamlanamadı."));
+      setCancellingId(null);
+      operationRef.current = false;
+      return;
+    }
+    setCancelConfirmed(true);
+    setConfirmedCancelled((current) => ({ ...current, [order.id]: true }));
+    // Optimistically reflect the successful POST even if the subsequent GET fails.
+    setOrders((current) => current.map((entry) => entry.id === order.id
+      ? { ...entry, status: "Cancelled" }
+      : entry));
+    try {
+      await refreshOrders();
     } finally {
       setCancellingId(null);
+      operationRef.current = false;
+    }
+  };
+
+  const retryRefresh = async () => {
+    if (operationRef.current) return;
+    operationRef.current = true;
+    try {
+      await refreshOrders();
+    } finally {
+      operationRef.current = false;
     }
   };
 
@@ -203,8 +252,23 @@ export default function StudentPurchasesPage() {
       </header>
 
       {error && (
-        <div className="note-request-message note-request-message--error">
+        <div className="note-request-message note-request-message--error" role="alert">
           {error}
+        </div>
+      )}
+      {cancelConfirmed && (
+        <div className="note-request-message" role="status">
+          Sipariş iptali sunucu tarafından onaylandı.
+          {cancelRefreshError && (
+            <>
+              <p>{cancelRefreshError}</p>
+              <button type="button" className="secondary-button"
+                disabled={refreshingOrders}
+                onClick={() => void retryRefresh()}>
+                {refreshingOrders ? "Liste yenileniyor..." : "Listeyi yeniden dene"}
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -314,7 +378,10 @@ export default function StudentPurchasesPage() {
                       <button
                         type="button"
                         className="secondary-button nm-action"
-                        disabled={cancellingId !== null}
+                        disabled={cancellingId !== null ||
+                          refreshingOrders ||
+                          Boolean(cancelRefreshError) ||
+                          Boolean(confirmedCancelled[order.id])}
                         onClick={() => void cancelOrder(order)}
                       >
                         {cancellingId === order.id ? "İptal ediliyor..." : "Siparişi İptal Et"}
