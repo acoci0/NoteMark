@@ -8,6 +8,7 @@ namespace NotMarket.Api.Services;
 
 public sealed class NoteReviewOrchestrator(
     AppDbContext db,
+    NoteReviewLease lease,
     INoteDocumentStorage storage,
     INoteReviewService reviewService,
     INotePdfGenerationQueue pdfGenerationQueue,
@@ -17,50 +18,18 @@ public sealed class NoteReviewOrchestrator(
     private readonly OpenAiOptions _openAiOptions =
         openAiOptions.Value;
 
-    public async Task<NoteReviewResult> ReviewAsync(
+    public async Task<NoteReviewResult?> ReviewAsync(
         Guid noteSubmissionId,
-        CancellationToken cancellationToken)
+        CancellationToken stoppingToken)
     {
-        /*
-         * Notu atomik olarak AI incelemesine alır.
-         * Aynı notun eş zamanlı olarak iki kez
-         * işlenmesini engeller.
-         */
-        var claimed =
-            await db.NoteSubmissions
-                .Where(
-                    x =>
-                        x.Id ==
-                            noteSubmissionId &&
-                        x.Status ==
-                            NoteSubmissionStatus.Uploaded)
-                .ExecuteUpdateAsync(
-                    setters =>
-                        setters.SetProperty(
-                            x => x.Status,
-                            NoteSubmissionStatus.AiReview),
-                    cancellationToken);
+        var owner = Guid.NewGuid();
+        if (!await lease.AcquireAsync(db, noteSubmissionId, owner, stoppingToken))
+            return null;
 
-        if (claimed == 0)
-        {
-            var exists =
-                await db.NoteSubmissions
-                    .AsNoTracking()
-                    .AnyAsync(
-                        x =>
-                            x.Id ==
-                            noteSubmissionId,
-                        cancellationToken);
-
-            if (!exists)
-            {
-                throw new KeyNotFoundException(
-                    "İncelenecek not bulunamadı.");
-            }
-
-            throw new InvalidOperationException(
-                "Not AI incelemesine uygun durumda değil veya hâlihazırda işleniyor.");
-        }
+        using var work = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        using var stopHeartbeat = new CancellationTokenSource();
+        var cancellationToken = work.Token;
+        var heartbeat = lease.RenewUntilStoppedAsync(noteSubmissionId, owner, work, stopHeartbeat.Token);
 
         try
         {
@@ -224,8 +193,19 @@ public sealed class NoteReviewOrchestrator(
                             "Desteklenmeyen AI inceleme kararı.")
                 };
 
-            await db.SaveChangesAsync(
-                cancellationToken);
+            // Do not renew concurrently with our own final write. If the
+            // lease expired or moved, neither the response nor its review is saved.
+            await stopHeartbeat.CancelAsync();
+            await heartbeat;
+            cancellationToken.ThrowIfCancellationRequested();
+            await using (var transaction = await db.Database.BeginTransactionAsync(cancellationToken))
+            {
+                if (!await lease.FenceResultAsync(db, noteSubmissionId, owner, cancellationToken))
+                    return null;
+
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(CancellationToken.None);
+            }
 
             /*
             * AI otomatik onay verdiyse not artık
@@ -245,38 +225,23 @@ public sealed class NoteReviewOrchestrator(
         }
         catch
         {
-            /*
-             * API veya geçici altyapı hatasında
-             * not yeniden denenebilsin diye
-             * Uploaded durumuna döndürülür.
-             */
+            await stopHeartbeat.CancelAsync();
+            await heartbeat;
             try
             {
-                await db.NoteSubmissions
-                    .Where(
-                        x =>
-                            x.Id ==
-                                noteSubmissionId &&
-                            x.Status ==
-                                NoteSubmissionStatus
-                                    .AiReview)
-                    .ExecuteUpdateAsync(
-                        setters =>
-                            setters.SetProperty(
-                                x => x.Status,
-                                NoteSubmissionStatus
-                                    .Uploaded),
-                        CancellationToken.None);
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await lease.ReleaseAsync(db, noteSubmissionId, owner, cleanup.Token);
             }
             catch
             {
-                /*
-                 * İlk hatanın kaybolmaması için
-                 * geri alma hatası burada yutulur.
-                 */
+                // A rollback or DB outage leaves the lease for bounded recovery.
             }
-
             throw;
+        }
+        finally
+        {
+            await stopHeartbeat.CancelAsync();
+            await heartbeat;
         }
     }
 

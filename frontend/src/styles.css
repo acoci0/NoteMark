@@ -42038,3 +42038,8 @@ button:focus-visible {
 }
 
 /* NOTMARK_UNIFIED_NOTIFICATIONS_V17_END */
+
+/* NOTMARK PILOT A1/C1/G1: success is a real resource, not a second submit. */
+.note-request-success__actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .85rem; }
+.note-request-success__expiry { color: var(--student-muted); margin: .5rem 0 0; font-size: .84rem; }
+.notmark-pause-expiry-hint { font-size: .75rem; color: var(--student-muted); align-self: center; max-width: 17rem; }

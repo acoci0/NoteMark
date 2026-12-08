@@ -1,0 +1,40 @@
+name: NotMark Pilot UX Regression Tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/pilot-ui-regressions.yml'
+      - 'scripts/postdeploy_frontend_smoke.py'
+      - '.github/workflows/deploy-frontend.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  browser-ux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Frontend lint and build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+      - name: Install Playwright Chromium and WebKit from locked frontend dependencies
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium webkit
+      - name: Browser regression (desktop Chromium + mobile WebKit)
+        working-directory: frontend
+        run: npx playwright test --config=playwright.config.mjs
+      - name: N2 local Chromium smoke (real route DOM and built JS/CSS)
+        working-directory: frontend
+        run: npm run smoke:routes -- --local

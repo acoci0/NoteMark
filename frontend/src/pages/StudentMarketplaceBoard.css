@@ -102,3 +102,9 @@
   .marketplace-listing__header { column-gap: .48rem; }
   .marketplace-listing__header .marketplace-card__icon { width: 34px; height: 34px; }
 }
+
+/* NOTMARK PILOT D1/E1: isolated feedback, no new permanent file storage. */
+.marketplace-board-error { display: flex; align-items: flex-start; gap: .65rem; }
+.marketplace-board-error h2 { font-size: 1rem; margin: 0 0 .25rem; }
+.marketplace-board-error p { margin: 0 0 .55rem; }
+.marketplace-upload-file-error { margin: .55rem 0; padding: .55rem .7rem; color: var(--student-text); border: 1px solid #db5555; background: rgba(219,85,85,.08); border-radius: .6rem; font-size: .85rem; }

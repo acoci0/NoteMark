@@ -116,7 +116,7 @@ export default function LessonDateRangePicker({ value, onChange }: {
   useEffect(() => {
     if (!open) return;
     const onOutside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
+      if (event.target instanceof Node && !root.current?.contains(event.target)) close();
     };
     document.addEventListener("pointerdown", onOutside);
     return () => document.removeEventListener("pointerdown", onOutside);
@@ -188,7 +188,8 @@ export default function LessonDateRangePicker({ value, onChange }: {
       }
     }}
     onBlur={(event) => {
-      if (open && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      // NOTMARK_PILOT_A3_FOCUS_RESTORE
+      if (open && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) close();
     }}>
     <button ref={trigger} className="lesson-range__trigger" type="button" aria-expanded={open}
       aria-haspopup="dialog" aria-controls={open ? id : undefined}

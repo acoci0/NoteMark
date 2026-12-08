@@ -31,6 +31,8 @@ public sealed class AppDbContext(
     public DbSet<NoteSubmission> NoteSubmissions =>
         Set<NoteSubmission>();
 
+    public DbSet<NoteSubmissionAttempt> NoteSubmissionAttempts => Set<NoteSubmissionAttempt>();
+
     public DbSet<NotePdfGenerationArtifact>
         NotePdfGenerationArtifacts =>
             Set<NotePdfGenerationArtifact>();
@@ -67,6 +69,12 @@ public sealed class AppDbContext(
         ConfigureStudentVerification(modelBuilder);
         ConfigureNoteRequest(modelBuilder);
         ConfigureNoteSubmission(modelBuilder);
+        var attempt = modelBuilder.Entity<NoteSubmissionAttempt>();
+        attempt.HasKey(x => new { x.SellerId, x.RequestId, x.Key });
+        attempt.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.SellerId).OnDelete(DeleteBehavior.Cascade);
+        attempt.HasOne<NoteRequest>().WithMany().HasForeignKey(x => x.RequestId).OnDelete(DeleteBehavior.Cascade);
+        attempt.HasOne(x => x.Submission).WithOne().HasForeignKey<NoteSubmissionAttempt>(x => x.SubmissionId)
+            .OnDelete(DeleteBehavior.SetNull);
         ConfigureNotePdfGenerationArtifact(modelBuilder);
         ConfigureNoteAiReview(modelBuilder);
         ConfigureOrder(modelBuilder);
@@ -508,6 +516,13 @@ public sealed class AppDbContext(
         noteSubmission.Property(
                 x => x.PdfCompilerName)
             .HasMaxLength(100);
+
+        noteSubmission.HasIndex(x => x.SellerId);
+
+        noteSubmission.HasIndex(x => new { x.SellerId, x.RequestId })
+            .HasDatabaseName("UX_NoteSubmissions_ActiveSellerRequest")
+            .IsUnique()
+            .HasFilter("\"Status\" IN ('Uploaded','AiReview','ManualReview','Approved','PdfGeneration','PdfGenerating','PdfGenerationFailed')");
 
         noteSubmission.HasIndex(
             x => x.Status);
