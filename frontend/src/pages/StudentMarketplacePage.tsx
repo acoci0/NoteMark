@@ -298,7 +298,9 @@ export default function StudentMarketplacePage() {
     const studentId = student.id;
     if (sessionStorage.getItem(pendingKey(studentId, request.id))) return;
     if (!title.trim()) { setError("Not başlığını girin."); return; }
-    if (!pdfFile) { setError("Göndereceğiniz PDF dosyasını seçin."); return; }
+    const fileError = validateUploadPdf(pdfFile);
+    if (fileError) { setError(fileError); return; }
+    if (!pdfFile) return;
 
     const key = newAttemptKey();
     // Persist exactly the opaque key, not the title or document. Closing the
@@ -589,7 +591,11 @@ export default function StudentMarketplacePage() {
                 onChange={(
                   event
                 ) =>
-                  { setPdfFile(event.target.files?.[0] ?? null); setError(""); }
+                  {
+                    const file = event.target.files?.[0] ?? null;
+                    setPdfFile(file);
+                    setError(file ? validateUploadPdf(file) : "");
+                  }
                 }
                 required
               />
@@ -679,6 +685,14 @@ function getContentTypeLabel(
     default:
       return contentType;
   }
+}
+
+/** E3: client preflight; actual PDF bytes remain server-validated. */
+function validateUploadPdf(file: File | null): string {
+  if (!file) return "Göndereceğiniz PDF dosyasını seçin.";
+  if (file.size === 0) return "Seçilen dosya boş. Dolu bir PDF dosyası seçin.";
+  if (!/\.pdf$/i.test(file.name)) return "Yalnızca .pdf uzantılı dosyalar yüklenebilir.";
+  return "";
 }
 
 function formatFileSize(
