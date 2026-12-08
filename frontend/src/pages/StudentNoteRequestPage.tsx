@@ -37,7 +37,7 @@ type ApiErrorResponse = {
 };
 
 type PriceQuote = { min: number; max: number; multiplier: number; durationDays: number };
-const priceNumber = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 });
+const priceNumber = new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const QUESTION_COUNTS =
   [10, 15, 20, 25, 30] as const;
