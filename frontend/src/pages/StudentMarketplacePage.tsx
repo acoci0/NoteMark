@@ -40,10 +40,29 @@ type ApiErrorResponse = {
   message?: string;
 };
 
+type UploadAttemptStatus =
+  | { state: "saved"; submission: StudentNoteSubmissionCreated }
+  | { state: "failed" | "unknown" };
+
+function pendingKey(studentId: string, requestId: string) {
+  return `notmark:pdf-attempt:${studentId}:${requestId}`;
+}
+
+function newAttemptKey() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export default function StudentMarketplacePage() {
   // NOTMARK_PILOT_D1_E1_E2_D3_20261207
   const { student } = useStudentAuth();
   const uploadAbortRef = useRef<AbortController | null>(null);
+  const [pendingAttempt, setPendingAttempt] = useState<string | null>(null);
+  const [confirmedRequests, setConfirmedRequests] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [
     requests,
     setRequests,
@@ -99,6 +118,10 @@ export default function StudentMarketplacePage() {
   // Cancel an upload if the authenticated account changes or this page unmounts.
   useEffect(() => {
     uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
+    setSubmitting(false);
+    setPendingAttempt(null);
+    setConfirmedRequests(new Map());
     setSelectedRequest(null);
     setTitle("");
     setPdfFile(null);
@@ -124,6 +147,11 @@ export default function StudentMarketplacePage() {
         });
         if (!controller.signal.aborted) {
           setRequests(data);
+          const acknowledged = new Set(data.filter((item) => item.hasActiveSubmission).map((item) => item.id));
+          const now = Date.now();
+          setConfirmedRequests((current) => current.size
+            ? new Map([...current].filter(([id, until]) => !acknowledged.has(id) && until > now))
+            : current);
           setBoardError("");
         }
       } catch (requestError) {
@@ -142,7 +170,7 @@ export default function StudentMarketplacePage() {
       window.clearInterval(interval);
       window.removeEventListener("focus", refresh);
     };
-  }, [priorityFilter, boardRetry]);
+  }, [priorityFilter, boardRetry, student?.id]);
 
   // Remove expired cards from an already-open board at the deadline, independent of polling.
   const [boardTime, setBoardTime] = useState(Date.now);
@@ -157,7 +185,8 @@ export default function StudentMarketplacePage() {
     return () => window.clearTimeout(timeout);
   }, [requests, boardTime]);
   const currentTime = Math.max(boardTime, Date.now());
-  const activeRequests = requests.filter((request) =>
+  const activeRequests = requests.map((request) => confirmedRequests.has(request.id)
+    ? { ...request, hasActiveSubmission: true } : request).filter((request) =>
     (priorityFilter === "All" || (request.priority ?? "Normal") === priorityFilter) &&
     (!request.expiresAt || Date.parse(request.expiresAt) > currentTime));
 
@@ -175,133 +204,134 @@ export default function StudentMarketplacePage() {
     return () => window.clearTimeout(timer);
   }, [success]);
 
-  const openUpload = (
-    request:
-      MarketplaceNoteRequest
-  ) => {
-    if (
-      request.hasActiveSubmission
-    ) {
-      return;
-    }
-
-    uploadAbortRef.current?.abort();
-    setSelectedRequest(
-      request
-    );
-
-    setTitle(
-      `${request.courseName} - ${request.topic}`
-    );
-
+  const openUpload = (request: MarketplaceNoteRequest) => {
+    if (request.hasActiveSubmission || !student || uploadAbortRef.current) return;
+    const key = sessionStorage.getItem(pendingKey(student.id, request.id));
+    setPendingAttempt(key);
+    setSelectedRequest(request);
+    setTitle(`${request.courseName} - ${request.topic}`);
     setPdfFile(null);
-    setError("");
+    setError(key ? "Önceki gönderimin sonucu henüz doğrulanmadı." : "");
     setSuccess("");
   };
 
   const closeUpload = () => {
-    if (submitting) {
-      return;
-    }
+    if (uploadAbortRef.current) return;
+    setSelectedRequest(null);
+    setPendingAttempt(null);
+    setTitle("");
+    setPdfFile(null);
+    setError("");
+  };
 
+  const beginUploadAction = () => {
+    const action = new AbortController();
+    uploadAbortRef.current = action;
+    setSubmitting(true);
+    setError("");
+    return action;
+  };
+
+  const finishUploadAction = (action: AbortController) => {
+    if (uploadAbortRef.current === action) {
+      uploadAbortRef.current = null;
+      setSubmitting(false);
+    }
+  };
+
+  const reconcile = async (
+    request: MarketplaceNoteRequest, studentId: string, key: string,
+    action: AbortController, close: boolean, failureMessage?: string,
+  ) => {
+    try {
+      const url = `/student/note-submissions/attempts/${request.id}/${key}`;
+      const config = { signal: action.signal };
+      const { data } = close
+        ? await studentApi.post<UploadAttemptStatus>(`${url}/close`, null, config)
+        : await studentApi.get<UploadAttemptStatus>(url, config);
+      if (action.signal.aborted) return;
+      if (data.state === "saved" && data.submission?.id && data.submission.requestId === request.id) {
+        confirmUpload(request, studentId, data.submission);
+        return;
+      }
+      if (data.state === "failed") {
+        sessionStorage.removeItem(pendingKey(studentId, request.id));
+        setPendingAttempt(null);
+        setError(failureMessage || "Önceki deneme kaydedilmedi. Dosyanızla yeniden gönderebilirsiniz.");
+        return;
+      }
+    } catch {
+      // A failed status lookup is still unknown, never permission to resend.
+    }
+    if (!action.signal.aborted) {
+      setError("Gönderimin sonucu henüz doğrulanmadı. Biraz sonra durumu tekrar kontrol edin.");
+    }
+  };
+
+  const confirmUpload = (
+    request: MarketplaceNoteRequest, studentId: string, submission: StudentNoteSubmissionCreated,
+  ) => {
+    sessionStorage.removeItem(pendingKey(studentId, request.id));
+    setPendingAttempt(null);
+    setConfirmedRequests((current) => new Map(current).set(request.id, Date.now() + 45_000));
+    setSuccess(`${request.courseName} talebi için not gönderildi. Durum: ${submission.status}.`);
     setSelectedRequest(null);
     setTitle("");
     setPdfFile(null);
+    setError("");
   };
 
-  const submit = async (
-    event:
-      FormEvent<HTMLFormElement>
-  ) => {
-    event.preventDefault();
-
-    if (!selectedRequest || submitting) {
-      return;
-    }
-
-    if (!title.trim()) {
-      setError(
-        "Not başlığını girin."
-      );
-
-      return;
-    }
-
-    if (!pdfFile) {
-      setError(
-        "Göndereceğiniz PDF dosyasını seçin."
-      );
-
-      return;
-    }
-
-    setSubmitting(true);
-    setError("");
-    setSuccess("");
-    const uploadAbort = new AbortController();
-    uploadAbortRef.current = uploadAbort;
-
+  const checkAttempt = async (close = false) => {
+    if (!selectedRequest || !student || !pendingAttempt || uploadAbortRef.current) return;
+    const action = beginUploadAction();
     try {
-      const formData =
-        new FormData();
+      await reconcile(selectedRequest, student.id, pendingAttempt, action, close);
+    } finally {
+      finishUploadAction(action);
+    }
+  };
 
-      formData.append(
-        "RequestId",
-        selectedRequest.id
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selectedRequest || !student || uploadAbortRef.current || pendingAttempt) return;
+    const request = selectedRequest;
+    const studentId = student.id;
+    if (sessionStorage.getItem(pendingKey(studentId, request.id))) return;
+    if (!title.trim()) { setError("Not başlığını girin."); return; }
+    if (!pdfFile) { setError("Göndereceğiniz PDF dosyasını seçin."); return; }
+
+    const key = newAttemptKey();
+    // Persist exactly the opaque key, not the title or document. Closing the
+    // modal or reloading must not allow another POST while the result is unknown.
+    sessionStorage.setItem(pendingKey(studentId, request.id), key);
+    setPendingAttempt(key);
+    setSuccess("");
+    const action = beginUploadAction();
+    try {
+      const form = new FormData();
+      form.append("RequestId", request.id);
+      form.append("Title", title.trim());
+      form.append("Document", pdfFile);
+      const { data } = await studentApi.post<StudentNoteSubmissionCreated>(
+        "/student/note-submissions", form, {
+          signal: action.signal, headers: { "Idempotency-Key": key },
+        },
       );
-
-      formData.append(
-        "Title",
-        title.trim()
-      );
-
-      formData.append(
-        "Document",
-        pdfFile
-      );
-
-      const { data } =
-        await studentApi.post<
-          StudentNoteSubmissionCreated
-        >(
-          "/student/note-submissions",
-          formData,
-          { signal: uploadAbort.signal }
-        );
-
-      setRequests(
-        (current) =>
-          current.map(
-            (request) =>
-              request.id ===
-              selectedRequest.id
-                ? {
-                    ...request,
-                    hasActiveSubmission:
-                      true,
-                  }
-                : request
-          )
-      );
-
-      setSuccess(
-        `${selectedRequest.courseName} talebi için not gönderildi. Durum: ${data.status}. AI incelemesi arka planda başlayacak.`
-      );
-
-      setSelectedRequest(
-        null
-      );
-
-      setTitle("");
-      setPdfFile(null);
+      if (action.signal.aborted) return;
+      if (data?.id && data.requestId === request.id) confirmUpload(request, studentId, data);
+      else await reconcile(request, studentId, key, action, false);
     } catch (requestError) {
-      if (!uploadAbort.signal.aborted) {
-        // Keep the same File and title so the seller can retry in place.
-        setError(getErrorMessage(requestError, "PDF yüklenemedi. Dosyayı yeniden gönderebilirsiniz."));
+      if (action.signal.aborted) return;
+      const status = isAxiosError(requestError) ? requestError.response?.status : undefined;
+      if (status && [400, 403, 404, 413, 415, 422].includes(status)) {
+        sessionStorage.removeItem(pendingKey(studentId, request.id));
+        setPendingAttempt(null);
+        setError(getErrorMessage(requestError, "PDF reddedildi. Dosyanızı kontrol edip yeniden deneyin."));
+      } else {
+        await reconcile(request, studentId, key, action, false);
       }
     } finally {
-      if (uploadAbortRef.current === uploadAbort) uploadAbortRef.current = null;
-      setSubmitting(false);
+      finishUploadAction(action);
     }
   };
 
@@ -532,6 +562,7 @@ export default function StudentMarketplacePage() {
               <input
                 type="text"
                 maxLength={220}
+                disabled={Boolean(pendingAttempt)}
                 value={title}
                 onChange={(
                   event
@@ -553,7 +584,8 @@ export default function StudentMarketplacePage() {
               <input
                 type="file"
                 accept=".pdf,application/pdf"
-                aria-invalid={Boolean(error)}
+                disabled={Boolean(pendingAttempt)}
+                aria-invalid={Boolean(error) && !pendingAttempt}
                 onChange={(
                   event
                 ) =>
@@ -606,19 +638,23 @@ export default function StudentMarketplacePage() {
                 Vazgeç
               </button>
 
-              <button
-                className="primary-button"
-                type="submit"
-                disabled={
-                  submitting
-                }
-              >
-                <FileUp size={17} />
-
-                {submitting
-                  ? "Gönderiliyor..."
-                  : "PDF'yi Gönder"}
-              </button>
+              {pendingAttempt ? (
+                <>
+                  <button className="secondary-button" type="button" disabled={submitting}
+                    onClick={() => void checkAttempt(true)}
+                    title="Kayıt bulunursa gönderim gösterilir; yoksa eski deneme kapatılır.">
+                    Bekleyen denemeyi kapat
+                  </button>
+                  <button className="primary-button" type="button" disabled={submitting}
+                    onClick={() => void checkAttempt()}>
+                    {submitting ? "Kontrol ediliyor…" : "Durumu tekrar kontrol et"}
+                  </button>
+                </>
+              ) : (
+                <button className="primary-button" type="submit" disabled={submitting}>
+                  <FileUp size={17} /> PDF'yi Gönder
+                </button>
+              )}
             </div>
           </form>
         </div>

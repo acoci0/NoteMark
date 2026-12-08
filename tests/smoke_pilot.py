@@ -3,8 +3,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess, tempfile, socket, sys, re, zlib, uuid
 
-def api(path, data=None, token=None, form=None, ok=(200,201,202,204), method=None):
-    h={}
+def api(path, data=None, token=None, form=None, ok=(200,201,202,204), method=None, headers=None, origin=None):
+    h=dict(headers or {})
     if token: h['Authorization']='Bearer '+token
     if data is not None: h['Content-Type']='application/json'; data=json.dumps(data).encode()
     if form is not None:
@@ -14,7 +14,7 @@ def api(path, data=None, token=None, form=None, ok=(200,201,202,204), method=Non
             data+=b'--NotMarkSmoke\r\n'+f'Content-Disposition: form-data; name="{k}"'.encode()
             data+=(b'; filename="qa-synthetic.pdf"\r\nContent-Type: application/pdf\r\n\r\n'+v if isinstance(v,bytes) else b'\r\n\r\n'+str(v).encode())+b'\r\n'
         data+=b'--NotMarkSmoke--\r\n'
-    try: r=u.urlopen(u.Request(base+path,data,h,method=method),timeout=20)
+    try: r=u.urlopen(u.Request((origin or base)+path,data,h,method=method),timeout=20)
     except urllib.error.HTTPError as e: r=e
     with r: status=r.code; raw=r.read()
     assert status in ok,(path,status,raw[:700])
@@ -38,6 +38,12 @@ def pdf(label="source", pages=1):
 review_started = threading.Event()
 release_review = threading.Event()
 stall_review = threading.Event()
+review_calls = []
+review_calls_lock = threading.Lock()
+
+def review_call_count():
+    with review_calls_lock:
+        return len(review_calls)
 
 class Stub(BaseHTTPRequestHandler):
     def log_message(self, *_):
@@ -53,9 +59,11 @@ class Stub(BaseHTTPRequestHandler):
         else: data=self.rfile.read(int(self.headers['Content-Length']))
         req=json.loads(data)
         kind=req.get('text',{}).get('format',{}).get('name')
-        if kind=='note_review' and stall_review.is_set():
-            review_started.set()
-            release_review.wait(30)
+        if kind=='note_review':
+            with review_calls_lock: review_calls.append(time.monotonic())
+            if stall_review.is_set():
+                review_started.set()
+                release_review.wait(30)
         if kind == 'note_document':
             blocks = [
                 dict(type='paragraph', heading=None, text='Işık, çığ, öğüt, Şule, ıslak ve ölçüm.', latex=None, items=[]),
@@ -137,20 +145,22 @@ def run():
             SeedAdmin__Password=admin_password, SeedAdmin__DisplayName='NotMark QA',
             DatabaseInitialization__SeedDemoDataOnStartup='false',
             NotePdfGeneration__Enabled='true', NotePdfGeneration__CompilerPath=compiler,
-            LocalStorage__BasePath=work)
+            LocalStorage__BasePath=work,
+            NoteReviewLease__Seconds='6', NoteReviewLease__PollSeconds='1')
         # Unix build output is in a disposable checkout on CI; the runtime files are
         # isolated further by using a separate extracted working directory.
         import shutil
         app=Path(work)/'app'
         shutil.copytree(assembly.parent,app)
-        def start():
+        def start(origin=None):
+            origin=origin or base
             logfile=Path(work)/f'api-{len(workers)}.log'
             with logfile.open('wb') as log:
                 child=subprocess.Popen([os.environ.get('DOTNET_HOST','dotnet'),str(app/assembly.name)],
-                                       cwd=app,env=env,stdout=log,stderr=subprocess.STDOUT)
+                                       cwd=app,env=dict(env,ASPNETCORE_URLS=origin),stdout=log,stderr=subprocess.STDOUT)
             workers.append(child)
             try:
-                wait_for(lambda: api('/health/note-request-lifecycle')['status']=='ok','API did not start')
+                wait_for(lambda: api('/health/note-request-lifecycle',origin=origin)['status']=='ok','API did not start')
             except Exception:
                 print(logfile.read_text()[-8000:],file=sys.stderr)
                 raise
@@ -244,9 +254,27 @@ def run():
             api(ready_path,token=seller,ok=(404,))
             submit='/api/student/note-submissions'
             fields=dict(RequestId=rq['id'],Title='İşaretler ve Ölçüm',Document=pdf('course-notes'))
-            api(submit,token=seller,form=dict(fields,Document=fields['Document'][:61]),ok=(400,))
+            for _ in range(2):
+                old=api(submit,token=seller,form=fields,ok=(400,))
+                assert old['code']=='idempotency_key_required'
+            assert sql('''SELECT count(*) FROM "NoteSubmissions" WHERE "RequestId"=:'id'::uuid''',id=rq['id'])=='0'
+            assert not list((app/'App_Data'/'notes'/'original').rglob('*.pdf'))
+            upload_key=str(uuid.uuid4())
+            upload_headers={'Idempotency-Key':upload_key}
+            api(submit,token=seller,form=dict(fields,Document=fields['Document'][:61]),ok=(400,),headers=upload_headers)
+            print('PASS: legacy keyless POST fails closed before file and row creation')
             stall_review.set()
-            note=api(submit,token=seller,form=fields,ok=(202,))
+            note=api(submit,token=seller,form=fields,ok=(202,),headers=upload_headers)
+            attempt_path=submit+'/attempts/'+rq['id']+'/'
+            result=api(attempt_path+upload_key,token=seller)
+            assert result['state']=='saved' and result['submission']['id']==note['id']
+            assert api(attempt_path+upload_key,token=buyer)=={'state':'unknown'}
+            assert api(submit+'/attempts/'+single['id']+'/'+upload_key,token=seller)=={'state':'unknown'}
+            assert api(attempt_path+str(uuid.uuid4()),token=seller)=={'state':'unknown'}
+            assert api(submit,token=seller,form=fields,ok=(202,),headers=upload_headers)['id']==note['id']
+            assert api('/api/admin/notes/'+note['id']+'/original-document',token=admin)==fields['Document']
+            assert sql("""SELECT count(*) FROM "NoteSubmissions" WHERE "RequestId"=:'id'::uuid""",id=rq['id'])=='1'
+            print('PASS: regular PDF; exact replay, scope isolation, and byte-identical original')
             assert review_started.wait(15),'Review worker did not start'
             detail=submit+'/'+note['id']
             assert api(detail,token=seller)['status']=='AiReview'
@@ -255,14 +283,41 @@ def run():
             assert progress()['stage']=='Reviewing' and updates()==['Uploaded']
             assert updates(seller)==[]
             api(preview_path,token=buyer,ok=(404,))
-            # Abrupt process loss bypasses normal graceful cancellation.
+            # Two separate deployed processes share only PostgreSQL/storage.
+            # This is longer than the lease duration: without renewals the peer
+            # would claim the in-flight note and call the AI fixture a second time.
+            def lease_state():
+                return sql("""SELECT "ReviewLeaseId"::text || ' ' || "ReviewLeaseExpiresAt"::text
+                    FROM "NoteSubmissions" WHERE "Id"=:'id'::uuid""",id=note['id']).split(' ',1)
+            first_owner, first_expiry=lease_state()
+            with socket.socket() as peer_binding:
+                peer_binding.bind(('127.0.0.1',0))
+                peer_origin=f'http://127.0.0.1:{peer_binding.getsockname()[1]}'
+            start(peer_origin)
+            until=time.monotonic()+7
+            while time.monotonic()<until:
+                owner,_=lease_state()
+                assert owner==first_owner and review_call_count()==1
+                time.sleep(.3)
+            assert lease_state()[1]>first_expiry
+            assert api(detail,token=seller,origin=peer_origin)['status']=='AiReview'
+            print('PASS: PostgreSQL plus two processes; active lease renewed, one AI call')
+
+            # Crash bypasses release/finally. The already-running peer recovers
+            # after expiration, without resetting still-owned jobs on startup.
             proc.kill()
             proc.wait(timeout=10)
             stall_review.clear()
             release_review.set()
-            start()
+            base=peer_origin
             wait_for(lambda: api(detail,token=seller)['status']=='ManualReview',
                      'Interrupted review did not resume')
+            assert review_call_count()==2
+            assert sql("""SELECT count(*) FROM "NoteAiReviews" WHERE "NoteSubmissionId"=:'id'::uuid""",
+                       id=note['id'])=='1'
+            assert sql("""SELECT ("ReviewLeaseId" IS NULL AND "ReviewLeaseExpiresAt" IS NULL)::text
+                FROM "NoteSubmissions" WHERE "Id"=:'id'::uuid""",id=note['id'])=='true'
+            print('PASS: abrupt worker loss; surviving peer recovered once and saved one review')
             if fixture_mode: fail_marker.touch()
             api('/api/admin/notes/'+note['id']+'/decision',
                 dict(approve=True,reviewNote='QA',salePrice=rq['suggestedMinPrice']),admin)
@@ -285,6 +340,52 @@ def run():
             assert ready[0]['topic']==rq['topic'] and 'generatedPdfBlobPath' not in ready[0]
             api(preview_path,token=seller,ok=(404,))
             api(preview_path,ok=(401,))
+            # The trigger pauses the first writer after storage while the
+            # transaction owns the advisory lock and no row is yet visible.
+            from concurrent.futures import ThreadPoolExecutor
+            sql("""
+                CREATE FUNCTION notmark_qa_delay_upload() RETURNS trigger AS $$
+                BEGIN PERFORM pg_sleep(6); RETURN NEW; END; $$ LANGUAGE plpgsql;
+                CREATE TRIGGER notmark_qa_delay_upload BEFORE INSERT ON "NoteSubmissions"
+                FOR EACH ROW WHEN (NEW."Title" = 'QA delayed first PDF')
+                EXECUTE FUNCTION notmark_qa_delay_upload();
+            """)
+            delayed=dict(fields, RequestId=single['id'], Title='QA delayed first PDF')
+            delayed_key=str(uuid.uuid4())
+            delayed_headers={'Idempotency-Key':delayed_key}
+            delayed_path=submit+'/attempts/'+single['id']+'/'
+            try:
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    pending=executor.submit(api,submit,token=seller,form=delayed,ok=(202,),headers=delayed_headers)
+                    wait_for(lambda: sql("""SELECT count(*) FROM pg_stat_activity
+                        WHERE wait_event='PgSleep' AND query LIKE '%INSERT INTO "NoteSubmissions"%'""")=='1',
+                        'First upload never reached delayed database insert')
+                    assert api(delayed_path+delayed_key,token=seller)=={'state':'unknown'}
+                    assert api(delayed_path+delayed_key+'/close',token=seller,method='POST')=={'state':'unknown'}
+                    assert api(submit,token=seller,form=delayed,ok=(409,),headers=delayed_headers)['code']=='upload_in_progress'
+                    assert api(submit,token=seller,form=delayed,ok=(409,),
+                        headers={'Idempotency-Key':str(uuid.uuid4())})['code']=='upload_in_progress'
+                    delayed_note=pending.result(timeout=12)
+                assert api(delayed_path+delayed_key,token=seller)['submission']['id']==delayed_note['id']
+                assert api(submit,token=seller,form=delayed,ok=(202,),headers=delayed_headers)['id']==delayed_note['id']
+                assert sql("""SELECT count(*) FROM "NoteSubmissions" WHERE "RequestId"=:'id'::uuid""",id=single['id'])=='1'
+                assert len(list((app/'App_Data'/'notes'/'original').rglob('*.pdf')))==2
+            finally:
+                sql('DROP TRIGGER notmark_qa_delay_upload ON "NoteSubmissions"; DROP FUNCTION notmark_qa_delay_upload();')
+            print('PASS: real PostgreSQL delayed INSERT; early checks stayed inconclusive; one row and file per request')
+
+            fenced_key=str(uuid.uuid4())
+            fenced_path=submit+'/attempts/'+normal['id']+'/'+fenced_key
+            assert api(fenced_path,token=seller)=={'state':'unknown'}
+            assert api(fenced_path+'/close',token=seller,method='POST')=={'state':'failed'}
+            retry_fields=dict(fields,RequestId=normal['id'])
+            replacement=api(submit,token=seller,form=retry_fields,ok=(202,),headers={'Idempotency-Key':str(uuid.uuid4())})
+            assert api(submit,token=seller,form=retry_fields,ok=(409,),
+                headers={'Idempotency-Key':fenced_key})['code']=='attempt_closed'
+            assert api(fenced_path,token=seller)=={'state':'failed'}
+            assert sql("""SELECT count(*) FROM "NoteSubmissions" WHERE "RequestId"=:'id'::uuid""",id=normal['id'])=='1'
+            assert api('/api/admin/notes/'+replacement['id']+'/original-document',token=admin)==fields['Document']
+            print('PASS: fenced late arrival cannot create a record or replace the successful original')
             other=api(request_path,dict(verificationId=verification,classLevel=2,courseName='Analiz',
                 topic='Başka Konu',contentType='NoteOnly'),buyer)
             api(request_path+'/'+other['id']+'/ready-notes/'+note['id']+'/preview',token=buyer,ok=(404,))
@@ -298,7 +399,7 @@ def run():
                 assert b'compiler-output page 3' in decoded
                 assert b'compiler-output page 1' not in decoded and b'compiler-output page 2' not in decoded
                 single_page_marker.touch()
-                dated_note=api(submit,token=seller,form=dict(fields,RequestId=date_range['id']),ok=(202,))
+                dated_note=api(submit,token=seller,form=dict(fields,RequestId=date_range['id']),ok=(202,),headers={'Idempotency-Key':str(uuid.uuid4())})
                 dated_detail=submit+'/'+dated_note['id']
                 wait_for(lambda: api(dated_detail,token=seller)['status']=='ManualReview','Dated note was not reviewed')
                 api('/api/admin/notes/'+dated_note['id']+'/decision',
@@ -332,7 +433,7 @@ def run():
                 a=priority['id'],b=normal['id'],c=paused['id'],d=rq['id'])
             after=[r['id'] for r in api(request_path+'/marketplace',token=seller)]
             assert not any(r['id'] in after for r in (priority,normal,paused,rq))
-            api(submit,token=seller,form=dict(fields,RequestId=priority['id']),ok=(409,))
+            api(submit,token=seller,form=dict(fields,RequestId=priority['id']),ok=(409,),headers={'Idempotency-Key':str(uuid.uuid4())})
             # Restart to exercise startup catch-up independently of owner GETs.
             workers[-1].terminate()
             workers[-1].wait(timeout=10)
@@ -354,6 +455,9 @@ def run():
             print('PASS: 20/80 revenue unchanged, deadlines hide requests and close once, orders survive')
             print('PASS: PDF generation and buyer-only unpaid cancellation; reorder succeeds')
             print('PASS: clean startup, catalog, student verification, valid/truncated PDF, access, interrupted review recovery')
+            if os.environ.get('NOTMARK_QA_REAL_BROWSER') == '1':
+                from pdf_upload_browser import run_pdf_browser
+                run_pdf_browser(base, api, pdf, wait_for, sql, seller, buyer, verification, admin)
         finally:
             for proc in workers:
                 if proc.poll() is None:

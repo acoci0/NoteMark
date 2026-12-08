@@ -19,14 +19,14 @@ const created = { ...requestBase, id: '33333333-3333-4333-8333-333333333333' };
 const corsHeaders = {
   'access-control-allow-origin': `http://127.0.0.1:${process.env.NOTMARK_TEST_PORT || '4173'}`,
   'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-  'access-control-allow-headers': 'authorization, content-type, accept',
+  'access-control-allow-headers': 'authorization, content-type, accept, idempotency-key',
 };
 const body = (route, json, status = 200) => route.fulfill({
   status, contentType: 'application/json', headers: corsHeaders,
   body: JSON.stringify(json),
 });
 
-async function setup(page, { board, upload, create } = {}) {
+async function setup(page, { board, upload, create, attempts } = {}) {
   await page.addInitScript(() => {
     localStorage.setItem('notmarket_student_token', 'pilot-test-only');
     localStorage.setItem('notmarket_student_profile', JSON.stringify({
@@ -41,8 +41,11 @@ async function setup(page, { board, upload, create } = {}) {
     if (pathname.endsWith('/student/note-requests/marketplace')) {
       return board ? board(route) : body(route, [requestBase]);
     }
+    if (pathname.includes('/student/note-submissions/attempts/')) {
+      return attempts ? attempts(route) : body(route, { state: 'unknown' });
+    }
     if (pathname.endsWith('/student/note-submissions') && method === 'POST') {
-      return upload ? upload(route) : body(route, { id: '5', status: 'Uploaded' }, 201);
+      return upload ? upload(route) : body(route, { id: '5', requestId: requestBase.id, status: 'Uploaded' }, 201);
     }
     if (pathname.endsWith('/student/note-requests') && method === 'POST') {
       return create ? create(route) : body(route, created, 201);
@@ -89,50 +92,103 @@ test('D1/D3: gerçek boş pano ve filtre boşluğu ayrımı', async ({ page }) =
 
 // NOTMARK_PILOT_E1_E2_STEPPED_V4
 // NOTMARK_PILOT_E1_E2_STEPPED_V4
-test('E1/E2: PDF kesintisinden sonra aynı dosyayla retry, yanlış dış tıklama taslağı silmez', async ({ page }) => {
-  let calls = 0;
-  await setup(page, { upload: route => {
-    calls += 1;
-    return calls === 1 ? body(route, { message: 'Yükleme kesildi' }, 503)
-      : body(route, { status: 'Uploaded' }, 201);
-  }});
+async function pickPdf(page) {
   await page.goto('/student/marketplace');
   const modal = page.locator('.marketplace-upload-modal');
-  const title = modal.locator('input[type=text]');
-  const pdfInput = modal.locator('input[type=file]');
+  await page.getByRole('button', { name: 'Not Gönder' }).click();
+  await modal.locator('input[type=text]').fill('Pilot notu');
+  await modal.locator('input[type=file]').setInputFiles({
+    name: 'not.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF'),
+  });
+  return modal;
+}
+const uploaded = { id: '5', requestId: requestBase.id, status: 'Uploaded' };
+
+test('E1/E2: bağlantı kesilirse sonuç kesinleşmeden tekrar POST gönderilmez', async ({ page }) => {
+  const keys = [];
+  let statusChecks = 0;
+  await setup(page, {
+    upload: route => {
+      keys.push(route.request().headers()['idempotency-key']);
+      return keys.length === 1 ? route.abort('connectionreset') : body(route, uploaded, 202);
+    },
+    attempts: route => {
+      expect(route.request().url()).toContain(`/${requestBase.id}/${keys[0]}`);
+      if (route.request().method() === 'GET') { statusChecks++; return body(route, { state: 'unknown' }); }
+      expect(route.request().url()).toMatch(/\/close$/);
+      return body(route, { state: 'failed' });
+    },
+  });
+  const modal = await pickPdf(page);
   const send = page.getByRole('button', { name: "PDF'yi Gönder" });
+  await send.click();
+  const check = page.getByRole('button', { name: 'Durumu tekrar kontrol et' });
+  await expect(check).toBeEnabled();
+  await check.click();
+  await expect(check).toBeEnabled();
+  expect(statusChecks).toBe(2);
+  expect(keys).toHaveLength(1);
+  expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+  await expect(send).toHaveCount(0);
+  await page.mouse.click(4, 4);
+  await expect(modal.locator('input[type=text]')).toHaveValue('Pilot notu');
+  await expect(modal.locator('input[type=file]')).toHaveValue(/not\.pdf$/);
+  await page.getByRole('button', { name: 'Bekleyen denemeyi kapat' }).click();
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(modal).toHaveCount(0);
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).not.toBe(keys[0]);
+  await expect(page.locator('article.marketplace-card')).toContainText('Not gönderildi');
+});
 
-  await test.step('E1: yükleme taslağını oluştur', async () => {
-    await page.getByRole('button', { name: 'Not Gönder' }).click();
-    await expect(modal).toBeVisible();
-    await title.fill('Pilot notu');
-    await pdfInput.setInputFiles({
-      name: 'not.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF'),
+for (const error of ['response-lost', 'conflict']) {
+  test(`PDF: ${error} sonrası yalnız aynı deneme doğrulanır ve kart yenilemeden güncellenir`, async ({ page }) => {
+    let key;
+    let posts = 0;
+    let checks = 0;
+    await setup(page, {
+      upload: route => {
+        posts++;
+        key = route.request().headers()['idempotency-key'];
+        return error === 'conflict' ? body(route, { code: 'upload_in_progress' }, 409) : route.abort('connectionreset');
+      },
+      attempts: route => {
+        checks++;
+        expect(route.request().method()).toBe('GET');
+        expect(route.request().url()).toContain(`/${requestBase.id}/${key}`);
+        return checks === 1 && error === 'conflict' ? body(route, { state: 'unknown' })
+          : body(route, { state: 'saved', submission: uploaded });
+      },
     });
-    await expect(pdfInput).toHaveValue(/not\.pdf$/);
+    const modal = await pickPdf(page);
+    await page.getByRole('button', { name: "PDF'yi Gönder" }).click();
+    if (error === 'conflict') {
+      const check = page.getByRole('button', { name: 'Durumu tekrar kontrol et' });
+      await expect(check).toBeEnabled();
+      await page.reload();
+      await page.getByRole('button', { name: 'Not Gönder' }).click();
+      await expect(page.getByRole('button', { name: "PDF'yi Gönder" })).toHaveCount(0);
+      await check.click();
+    }
+    await expect(modal).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.locator('article.marketplace-card')).toContainText('Not gönderildi');
+    expect(posts).toBe(1);
   });
+}
 
-  await test.step('E1: 503 yükleme hatası dosyanın yanında görünür', async () => {
-    await send.click();
-    await expect(modal).toBeVisible({ timeout: 8000 });
-    await expect(page.locator('.marketplace-upload-file-error')).toContainText('Yükleme kesildi', { timeout: 8000 });
-    expect(calls).toBe(1);
-  });
-
-  await test.step('E2: modal dışında dokunma taslağı silmez', async () => {
-    // Click top-left viewport corner, safely outside the centered modal.
-    // page.mouse.click avoids Playwright auto-scrolling a fixed backdrop locator.
-    await page.mouse.click(4, 4);
-    await expect(modal).toBeVisible({ timeout: 5000 });
-    await expect(title).toHaveValue('Pilot notu');
-    await expect(pdfInput).toHaveValue(/not\.pdf$/);
-  });
-
-  await test.step('E1: aynı dosya ile ikinci gönderim başarılı', async () => {
-    await send.click();
-    await expect(modal).toHaveCount(0, { timeout: 8000 });
-    expect(calls).toBe(2);
-  });
+test('PDF: kesin reddedilen dosya yerinde düzeltilip yeniden gönderilebilir', async ({ page }) => {
+  let posts = 0;
+  await setup(page, { upload: route => ++posts === 1 ? body(route, { message: 'Geçersiz PDF' }, 400) : body(route, uploaded, 202) });
+  const modal = await pickPdf(page);
+  const send = page.getByRole('button', { name: "PDF'yi Gönder" });
+  await send.click();
+  await expect(modal.getByRole('alert')).toContainText('Geçersiz PDF');
+  await expect(modal.locator('input[type=file]')).toHaveValue(/not\.pdf$/);
+  await send.click();
+  await expect(modal).toHaveCount(0);
+  expect(posts).toBe(2);
 });
 
 test('E2: başka hesaba geçince önceki File bellekte kalmaz', async ({ page }) => {
