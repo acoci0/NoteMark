@@ -9,6 +9,7 @@ on:
       - main
       - 'fix/notmark-file-e3-k1-20261207-181003-30347'
       - 'fix/eg-01-student-verification-20261210-162814'
+      - 'feature/sv-02-central-authorization-20261210-195715'
 
 jobs:
   backend:
