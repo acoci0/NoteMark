@@ -116,6 +116,8 @@ builder.Services
  * Controller ve OpenAPI
  */
 builder.Services.AddControllers();
+builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
+builder.Services.AddSingleton<VerificationClock>();
 builder.Services.AddOpenApi();
 
 /*

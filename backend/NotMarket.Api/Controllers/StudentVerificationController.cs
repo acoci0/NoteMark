@@ -18,7 +18,8 @@ namespace NotMarket.Api.Controllers;
 public sealed class StudentVerificationsController(
     AppDbContext db,
     IVerificationDocumentStorage storage,
-    ILogger<StudentVerificationsController> logger)
+    ILogger<StudentVerificationsController> logger,
+    VerificationClock verificationClock)
     : ControllerBase
 {
     private const long MaxFileSize =
@@ -359,6 +360,7 @@ public sealed class StudentVerificationsController(
         {
             return BadRequest(new
             {
+                code = "INVALID_DOCUMENT",
                 message =
                     "Öğrenci belgesi dosyası boş olamaz."
             });
@@ -375,6 +377,7 @@ public sealed class StudentVerificationsController(
         {
             return BadRequest(new
             {
+                code = "INVALID_DOCUMENT",
                 message =
                     "Öğrenci belgesi en fazla 10 MB olabilir."
             });
@@ -393,6 +396,7 @@ public sealed class StudentVerificationsController(
         {
             return BadRequest(new
             {
+                code = "INVALID_DOCUMENT",
                 message =
                     "Öğrenci belgesi PDF formatında olmalıdır."
             });
@@ -412,6 +416,7 @@ public sealed class StudentVerificationsController(
         {
             return BadRequest(new
             {
+                code = "INVALID_DOCUMENT",
                 message =
                     "PDF açılamadı. Geçerli, şifresiz bir PDF yükleyin."
             });
@@ -432,14 +437,16 @@ public sealed class StudentVerificationsController(
         {
             return BadRequest(new
             {
+                code = "INVALID_DOCUMENT_DATE",
                 message =
                     "Belge tarihi yyyy-MM-dd formatında olmalıdır."
             });
         }
 
+        var now = verificationClock.UtcNow;
+
         var today =
-            DateOnly.FromDateTime(
-                DateTime.UtcNow);
+            verificationClock.GetIstanbulDate(now);
 
         /*
          * Belge tarihi gelecekte olamaz.
@@ -448,6 +455,7 @@ public sealed class StudentVerificationsController(
         {
             return BadRequest(new
             {
+                code = "INVALID_DOCUMENT_DATE",
                 message =
                     "Belge tarihi gelecekte olamaz."
             });
@@ -464,6 +472,7 @@ public sealed class StudentVerificationsController(
         {
             return BadRequest(new
             {
+                code = "INVALID_DOCUMENT_DATE",
                 message =
                     "Öğrenci belgesi son 30 gün içinde alınmış olmalıdır."
             });
@@ -495,6 +504,7 @@ public sealed class StudentVerificationsController(
         {
             return Conflict(new
             {
+                code = "DUPLICATE_DOCUMENT",
                 message =
                     "Bu öğrenci belgesi daha önce sisteme yüklenmiş."
             });
@@ -561,6 +571,7 @@ public sealed class StudentVerificationsController(
         {
             return Conflict(new
             {
+                code = "PENDING_VERIFICATION",
                 message =
                     "Bu üniversite, akademik birim ve bölüm/program için zaten bekleyen bir doğrulamanız var."
             });
@@ -570,9 +581,6 @@ public sealed class StudentVerificationsController(
          * Aynı canonical akademik alan için halen
          * aktif Approved doğrulama var mı?
          */
-        var now =
-            DateTimeOffset.UtcNow;
-
         var activeVerificationExists =
             await db.StudentVerifications
                 .AsNoTracking()
@@ -632,6 +640,7 @@ public sealed class StudentVerificationsController(
         {
             return Conflict(new
             {
+                code = "ACTIVE_VERIFICATION",
                 message =
                     "Bu üniversite, akademik birim ve bölüm/program için zaten aktif bir öğrenci doğrulamanız bulunuyor."
             });
