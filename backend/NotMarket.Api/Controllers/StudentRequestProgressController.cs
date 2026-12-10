@@ -15,7 +15,8 @@ namespace NotMarket.Api.Controllers;
 [Authorize(Policy = "StudentOnly")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class StudentRequestProgressController(
-    AppDbContext db, INoteDocumentStorage storage, ILogger<StudentRequestProgressController> logger) : ControllerBase
+    AppDbContext db, INoteDocumentStorage storage, ILogger<StudentRequestProgressController> logger,
+    IStudentEligibilityService eligibility) : ControllerBase
 {
     private const int MaxPdfBytes = 15 * 1024 * 1024;
     // Bound PDF parsing concurrency on the small App Service instance.
@@ -139,13 +140,16 @@ public sealed class StudentRequestProgressController(
     public async Task<IActionResult> Preview(Guid requestId, Guid noteId, CancellationToken ct)
     {
         if (BuyerId is not { } buyer) return Unauthorized();
-        var now = DateTimeOffset.UtcNow;
+        var now = eligibility.UtcNow;
+        var activeVerifications =
+            eligibility.ActiveFor(buyer, now);
+
         var path = await ReadyNotes
             .Where(n => n.Id == noteId && n.RequestId == requestId &&
                 OwnedRequests(buyer).Any(r => r.Id == n.RequestId) &&
-                db.StudentVerifications.Any(v => v.UserId == buyer &&
-                    v.Status == VerificationStatus.Approved && (v.ExpiresAt == null || v.ExpiresAt > now) &&
-                    v.UniversityName == n.Request.UniversityName && v.DepartmentName == n.Request.DepartmentName))
+                activeVerifications.Any(v =>
+                    v.UniversityName == n.Request.UniversityName &&
+                    v.DepartmentName == n.Request.DepartmentName))
             .Select(n => n.GeneratedPdfBlobPath).SingleOrDefaultAsync(ct);
         if (path is null) return NotFound();
         if (!await PreviewSlots.WaitAsync(0, ct))

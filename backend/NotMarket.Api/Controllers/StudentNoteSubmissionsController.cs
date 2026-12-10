@@ -20,7 +20,8 @@ public sealed class StudentNoteSubmissionsController(
     INoteDocumentStorage storage,
     INoteReviewQueue reviewQueue,
     IOptions<OpenAiOptions> openAiOptions,
-    ILogger<StudentNoteSubmissionsController> logger)
+    ILogger<StudentNoteSubmissionsController> logger,
+    IStudentEligibilityService eligibility)
     : ControllerBase
 {
     /*
@@ -426,11 +427,12 @@ public sealed class StudentNoteSubmissionsController(
 
     private Task<bool> HasVerificationAsync(Guid sellerId, NoteRequest request, CancellationToken ct)
     {
-        var now = DateTimeOffset.UtcNow;
-        return db.StudentVerifications.AsNoTracking().AnyAsync(x =>
-            x.UserId == sellerId && x.Status == VerificationStatus.Approved &&
-            (x.ExpiresAt == null || x.ExpiresAt > now) &&
-            x.UniversityName == request.UniversityName && x.DepartmentName == request.DepartmentName, ct);
+        return eligibility.HasMatchingAsync(
+            sellerId,
+            request.UniversityName,
+            request.DepartmentName,
+            eligibility.UtcNow,
+            ct);
     }
 
     /*

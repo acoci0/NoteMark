@@ -202,6 +202,88 @@ await Run("Active approval in another program", after, async f =>
 Console.WriteLine();
 Console.WriteLine($"EG-01 REGRESSION: {passed}/{passed} PASSED");
 
+// SV02_ELIGIBILITY_REGRESSION
+
+var sv02Passed = 0;
+
+var eligibilityCases = new (
+    string Name,
+    VerificationStatus? Status,
+    DateTimeOffset? ExpiresAt,
+    bool OtherProgram,
+    bool ExpectedActive)[]
+{
+    ("Active approval",
+        VerificationStatus.Approved,
+        after.AddDays(10), false, true),
+
+    ("Approval expires in one second",
+        VerificationStatus.Approved,
+        after.AddSeconds(1), false, true),
+
+    ("Expired approval",
+        VerificationStatus.Approved,
+        after.AddSeconds(-1), false, false),
+
+    ("Expiry exactly now",
+        VerificationStatus.Approved,
+        after, false, false),
+
+    ("Pending verification",
+        VerificationStatus.Pending,
+        after.AddDays(10), false, false),
+
+    ("Rejected verification",
+        VerificationStatus.Rejected,
+        after.AddDays(10), false, false),
+
+    ("Explicitly expired verification",
+        VerificationStatus.Expired,
+        after.AddDays(10), false, false),
+
+    ("No verification",
+        null, null, false, false),
+
+    ("Legacy approval without expiry",
+        VerificationStatus.Approved,
+        null, false, true),
+
+    ("Approval in another academic program",
+        VerificationStatus.Approved,
+        after.AddDays(10), true, true)
+};
+
+foreach (var scenario in eligibilityCases)
+{
+    await using var fixture = await Fixture.Create(after);
+
+    await fixture.ExpectEligibility(
+        scenario.Status,
+        scenario.ExpiresAt,
+        scenario.OtherProgram,
+        scenario.ExpectedActive);
+
+    sv02Passed++;
+
+    Console.WriteLine(
+        $"PASS SV02-{sv02Passed:D2}: {scenario.Name}");
+}
+
+Check.That(
+    sv02Passed == eligibilityCases.Length,
+    "Incomplete SV-02 regression suite");
+
+Console.WriteLine(
+    $"SV-02 REGRESSION: {sv02Passed}/{eligibilityCases.Length} PASSED");
+
+await using (var canonicalFixture =
+    await Fixture.Create(after))
+{
+    await canonicalFixture.ExpectCanonicalEligibility();
+}
+
+
+
 sealed class FixedClock(DateTimeOffset instant) : TimeProvider
 {
     public override DateTimeOffset GetUtcNow() => instant;
@@ -380,6 +462,430 @@ sealed class Fixture : IAsyncDisposable
         });
 
         await db.SaveChangesAsync();
+    }
+
+    public async Task ExpectEligibility(
+        VerificationStatus? status,
+        DateTimeOffset? expiresAt,
+        bool otherProgram,
+        bool expectedActive)
+    {
+        if (status.HasValue)
+        {
+            await Seed(
+                status.Value,
+                expiresAt,
+                otherProgram ? OtherProgram.Id : program.Id);
+        }
+
+        var foreignUser = new ApplicationUser
+        {
+            Email = "foreign@example.invalid",
+            DisplayName = "Foreign Synthetic User",
+            PasswordHash = "synthetic-only"
+        };
+
+        db.Users.Add(foreignUser);
+        await db.SaveChangesAsync();
+
+        db.ChangeTracker.Clear();
+
+        var before = await Snapshot();
+        var savesBefore = storage.SaveCount;
+
+        IStudentEligibilityService eligibility =
+            new StudentEligibilityService(db, Clock);
+
+        var now = eligibility.UtcNow;
+
+        var selectedProgram =
+            otherProgram ? OtherProgram : program;
+
+        var unmatchedProgram =
+            otherProgram ? program : OtherProgram;
+
+        Check.That(
+            now == Clock.UtcNow,
+            "Central clock mismatch");
+
+        // Active verification query.
+
+        var active = await eligibility
+            .ActiveFor(user.Id, now)
+            .ToListAsync();
+
+        Check.That(
+            active.Count == (expectedActive ? 1 : 0),
+            "Incorrect number of active verifications");
+
+        // Matching university and department.
+
+        var matching = await eligibility.HasMatchingAsync(
+            user.Id,
+            university.Name,
+            selectedProgram.Name,
+            now,
+            CancellationToken.None);
+
+        Check.That(
+            matching == expectedActive,
+            "Incorrect matching authorization");
+
+        var decision = await eligibility.DecideMatchingAsync(
+            user.Id,
+            university.Name,
+            selectedProgram.Name,
+            now,
+            CancellationToken.None);
+
+        Check.That(
+            decision.IsAllowed == expectedActive,
+            "Typed matching decision mismatch");
+
+        Check.That(
+            decision.Code == (expectedActive
+                ? "ALLOWED"
+                : "NO_ACTIVE_MATCHING_VERIFICATION"),
+            "Incorrect matching decision code");
+
+        var invalidSubject =
+            await eligibility.DecideMatchingAsync(
+                Guid.Empty,
+                university.Name,
+                selectedProgram.Name,
+                now,
+                CancellationToken.None);
+
+        Check.That(
+            !invalidSubject.IsAllowed &&
+            invalidSubject.Code == "INVALID_SUBJECT",
+            "Invalid subject was authorized");
+
+        // Different department.
+
+        Check.That(
+            !await eligibility.HasMatchingAsync(
+                user.Id,
+                university.Name,
+                unmatchedProgram.Name,
+                now,
+                CancellationToken.None),
+            "Different department was authorized");
+
+        // Different university.
+
+        Check.That(
+            !await eligibility.HasMatchingAsync(
+                user.Id,
+                "Another Synthetic University",
+                selectedProgram.Name,
+                now,
+                CancellationToken.None),
+            "Different university was authorized");
+
+        // Different account.
+
+        Check.That(
+            !await eligibility.HasMatchingAsync(
+                foreignUser.Id,
+                university.Name,
+                selectedProgram.Name,
+                now,
+                CancellationToken.None),
+            "Foreign account was authorized");
+
+        Check.That(
+            !await eligibility.ActiveFor(
+                foreignUser.Id, now).AnyAsync(),
+            "Foreign account received verification records");
+
+        // Ownership of verification IDs.
+
+        var verificationId =
+            before.Count == 0
+                ? Guid.NewGuid()
+                : before.Keys.Single();
+
+        var owned = await eligibility.FindOwnedActiveAsync(
+            user.Id,
+            verificationId,
+            now,
+            CancellationToken.None);
+
+        Check.That(
+            (owned is not null) == expectedActive,
+            "Incorrect verification ownership result");
+
+        var foreign = await eligibility.FindOwnedActiveAsync(
+            foreignUser.Id,
+            verificationId,
+            now,
+            CancellationToken.None);
+
+        Check.That(
+            foreign is null,
+            "Foreign verification ID was authorized");
+
+        var unknown = await eligibility.FindOwnedActiveAsync(
+            user.Id,
+            Guid.NewGuid(),
+            now,
+            CancellationToken.None);
+
+        Check.That(
+            unknown is null,
+            "Unknown verification ID was authorized");
+
+        // Composable query and PostgreSQL translation.
+
+        var activeQuery =
+            eligibility.ActiveFor(user.Id, now);
+
+        var matchingPrograms = await db.AcademicPrograms
+            .AsNoTracking()
+            .Where(p => activeQuery.Any(v =>
+                v.UniversityName == university.Name &&
+                v.DepartmentName == p.Name))
+            .Select(p => p.Id)
+            .ToListAsync();
+
+        Check.That(
+            matchingPrograms.Count ==
+                (expectedActive ? 1 : 0),
+            "Incorrect correlated-query result");
+
+        if (expectedActive)
+        {
+            Check.That(
+                matchingPrograms.Single() ==
+                    selectedProgram.Id,
+                "Incorrect academic program returned");
+        }
+
+        // Authorization must not mutate verification state.
+
+        var after = await Snapshot();
+
+        Check.That(
+            before.Count == after.Count &&
+            before.All(x =>
+                after.TryGetValue(x.Key, out var value) &&
+                value == x.Value),
+            "Authorization modified verification records");
+
+        Check.That(
+            storage.SaveCount == savesBefore,
+            "Authorization performed a storage write");
+    }
+
+    public async Task ExpectCanonicalEligibility()
+    {
+        await Seed(
+            VerificationStatus.Approved,
+            Clock.UtcNow.AddDays(10));
+
+        var otherUnit = new AcademicUnit
+        {
+            UniversityId = university.Id,
+            Name = "Other Synthetic Faculty",
+            NormalizedName = "OTHER SYNTHETIC FACULTY"
+        };
+
+        var sameNameProgram = new AcademicProgram
+        {
+            AcademicUnitId = otherUnit.Id,
+            Name = program.Name,
+            NormalizedName = program.NormalizedName
+        };
+
+        db.AddRange(otherUnit, sameNameProgram);
+
+        await db.SaveChangesAsync();
+
+        db.ChangeTracker.Clear();
+
+        IStudentEligibilityService eligibility =
+            new StudentEligibilityService(db, Clock);
+
+        var now = Clock.UtcNow;
+        var ct = CancellationToken.None;
+
+        var validScope = new AcademicEligibilityScope(
+            university.Id,
+            unit.Id,
+            program.Id);
+
+        var cases = new (
+            string Name,
+            Guid UserId,
+            AcademicEligibilityScope Scope,
+            bool Expected)[]
+        {
+            ("Exact canonical scope",
+                user.Id, validScope, true),
+
+            ("Different university ID",
+                user.Id,
+                validScope with {
+                    UniversityId = Guid.NewGuid()
+                }, false),
+
+            ("Different academic unit ID",
+                user.Id,
+                validScope with {
+                    AcademicUnitId = otherUnit.Id
+                }, false),
+
+            ("Different program ID",
+                user.Id,
+                validScope with {
+                    AcademicProgramId = OtherProgram.Id
+                }, false),
+
+            ("Same name in another academic unit",
+                user.Id,
+                new AcademicEligibilityScope(
+                    university.Id,
+                    otherUnit.Id,
+                    sameNameProgram.Id), false),
+
+            ("Foreign user ID",
+                Guid.NewGuid(), validScope, false),
+
+            ("Empty university ID",
+                user.Id,
+                validScope with {
+                    UniversityId = Guid.Empty
+                }, false),
+
+            ("Empty academic unit ID",
+                user.Id,
+                validScope with {
+                    AcademicUnitId = Guid.Empty
+                }, false),
+
+            ("Empty academic program ID",
+                user.Id,
+                validScope with {
+                    AcademicProgramId = Guid.Empty
+                }, false),
+
+            ("Empty user ID",
+                Guid.Empty, validScope, false)
+        };
+
+        var count = 0;
+
+        foreach (var scenario in cases)
+        {
+            var result =
+                await eligibility.HasCanonicalMatchAsync(
+                    scenario.UserId,
+                    scenario.Scope,
+                    now,
+                    ct);
+
+            Check.That(
+                result == scenario.Expected,
+                scenario.Name);
+
+            var decision =
+                await eligibility.DecideCanonicalAsync(
+                    scenario.UserId,
+                    scenario.Scope,
+                    now,
+                    ct);
+
+            var expectedCode =
+                scenario.UserId == Guid.Empty
+                    ? "INVALID_SUBJECT"
+                    : !scenario.Scope.IsComplete
+                        ? "INVALID_ACADEMIC_SCOPE"
+                        : scenario.Expected
+                            ? "ALLOWED"
+                            : "NO_ACTIVE_MATCHING_VERIFICATION";
+
+            Check.That(
+                decision.IsAllowed == scenario.Expected,
+                "Typed canonical decision mismatch");
+
+            Check.That(
+                decision.Code == expectedCode,
+                "Incorrect canonical decision code");
+
+
+            count++;
+
+            Console.WriteLine(
+                $"PASS CANONICAL-{count:D2}: {scenario.Name}");
+        }
+
+        var verification =
+            await db.StudentVerifications.SingleAsync();
+
+        // Display names must not determine canonical access.
+
+        verification.UniversityName = "Renamed University";
+        verification.DepartmentName = "Renamed Program";
+
+        await db.SaveChangesAsync();
+
+        Check.That(
+            await eligibility.HasCanonicalMatchAsync(
+                user.Id, validScope, now, ct),
+            "Canonical identity failed after name change");
+
+        count++;
+
+        Console.WriteLine(
+            $"PASS CANONICAL-{count:D2}: display name independence");
+
+        verification.AcademicProgramId = null;
+
+        await db.SaveChangesAsync();
+
+        Check.That(
+            !await eligibility.HasCanonicalMatchAsync(
+                user.Id, validScope, now, ct),
+            "Legacy record without program ID was authorized");
+
+        count++;
+
+        Console.WriteLine(
+            $"PASS CANONICAL-{count:D2}: missing canonical ID denied");
+
+        verification.AcademicProgramId = program.Id;
+        verification.ExpiresAt = now;
+
+        await db.SaveChangesAsync();
+
+        Check.That(
+            !await eligibility.HasCanonicalMatchAsync(
+                user.Id, validScope, now, ct),
+            "Expired canonical verification was authorized");
+
+        count++;
+
+        Console.WriteLine(
+            $"PASS CANONICAL-{count:D2}: expiry boundary denied");
+
+        var defaultDecision =
+            default(StudentEligibilityDecision);
+
+        Check.That(
+            !defaultDecision.IsAllowed &&
+            defaultDecision.Code ==
+                "NO_ACTIVE_MATCHING_VERIFICATION",
+            "Default decision must deny access");
+
+        Console.WriteLine(
+            "PASS: STANDARD ELIGIBILITY DECISIONS");
+
+        Check.That(count == 13,
+            "Incomplete canonical test suite");
+
+        Console.WriteLine(
+            $"SV-02 CANONICAL REGRESSION: {count}/13 PASSED");
     }
 
     private async Task<Dictionary<Guid, string>> Snapshot()

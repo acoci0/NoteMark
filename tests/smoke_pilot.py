@@ -344,12 +344,124 @@ def run():
                 )
 
                 return token,ver['id']
-            seller,_=student('Seller')
+            seller,seller_verification=student('Seller')
             buyer,verification=student('Buyer', age=30)
+
+            # SV02_HTTP_REGRESSION
+            from contextlib import contextmanager
+
+            @contextmanager
+            def expired_verification(verification_id):
+                original = sql(
+                    """SELECT COALESCE("ExpiresAt"::text, 'NULL')
+                       FROM "StudentVerifications"
+                       WHERE "Id"=:'id'::uuid;""",
+                    id=verification_id
+                )
+
+                assert original
+
+                restored = (
+                    "NULL" if original == "NULL"
+                    else "'" + datetime.datetime.fromisoformat(
+                        original
+                    ).isoformat() + "'::timestamptz"
+                )
+
+                sql(
+                    """UPDATE "StudentVerifications"
+                       SET "ExpiresAt"=now()-interval '1 day'
+                       WHERE "Id"=:'id'::uuid;""",
+                    id=verification_id
+                )
+
+                try:
+                    yield
+                finally:
+                    sql(
+                        'UPDATE "StudentVerifications" '
+                        'SET "ExpiresAt"=' + restored +
+                        """ WHERE "Id"=:'id'::uuid;""",
+                        id=verification_id
+                    )
+
+            authorization_path = '/api/student/note-requests'
+
+            test_request = dict(
+                verificationId=verification,
+                classLevel=2,
+                courseName='Analiz',
+                topic='SV02 synthetic authorization',
+                contentType='NoteOnly'
+            )
+
+            request_count = sql(
+                'SELECT count(*) FROM "NoteRequests";'
+            )
+
+            api(
+                authorization_path,
+                dict(test_request,
+                     verificationId=seller_verification),
+                buyer,
+                ok=(403,)
+            )
+
+            print(
+                'PASS SV02 HTTP 01: foreign verification ID denied'
+            )
+
+            with expired_verification(verification):
+                api(
+                    authorization_path,
+                    test_request,
+                    buyer,
+                    ok=(403,)
+                )
+
+                print(
+                    'PASS SV02 HTTP 02: expired buyer request denied'
+                )
+
+            assert sql(
+                'SELECT count(*) FROM "NoteRequests";'
+            ) == request_count
+
+            print(
+                'PASS SV02 HTTP 03: rejected requests created no rows'
+            )
+
             rq=api('/api/student/note-requests',dict(verificationId=verification,classLevel=2,courseName='Analiz',
                 topic='İşaretler ve Ölçüm',contentType='NoteOnly',priority='Urgent'),buyer)
             assert any(x['id']==rq['id'] for x in api('/api/student/note-requests/marketplace',token=seller))
             request_path='/api/student/note-requests'
+
+            with expired_verification(seller_verification):
+                board = api(
+                    request_path+'/marketplace',
+                    token=seller
+                )
+
+                assert not any(
+                    x['id'] == rq['id'] for x in board
+                )
+
+                print(
+                    'PASS SV02 HTTP 04: expired seller marketplace hidden'
+                )
+
+            assert any(
+                x['id'] == rq['id']
+                for x in api(
+                    request_path+'/marketplace',
+                    token=seller
+                )
+            )
+
+            print(
+                'PASS SV02 HTTP 05: marketplace restored'
+            )
+
             dated=dict(verificationId=verification,classLevel=2,courseName='Analiz',contentType='NoteOnly')
             single=api(request_path,dict(dated,lessonDateFrom='2026-10-05'),buyer)
             date_range=api(request_path,dict(dated,lessonDateFrom='2026-10-05',lessonDateTo='2026-10-09'),buyer)
@@ -451,6 +563,37 @@ def run():
                 assert old['code']=='idempotency_key_required'
             assert sql('''SELECT count(*) FROM "NoteSubmissions" WHERE "RequestId"=:'id'::uuid''',id=rq['id'])=='0'
             assert not list((app/'App_Data'/'notes'/'original').rglob('*.pdf'))
+
+
+            with expired_verification(seller_verification):
+                api(
+                    submit,
+                    token=seller,
+                    form=fields,
+                    headers={
+                        'Idempotency-Key': str(uuid.uuid4())
+                    },
+                    ok=(403,)
+                )
+
+                print(
+                    'PASS SV02 HTTP 06: expired seller upload denied'
+                )
+
+            assert sql(
+                """SELECT count(*) FROM "NoteSubmissions"
+                   WHERE "RequestId"=:'id'::uuid;""",
+                id=rq['id']
+            ) == '0'
+
+            assert not list(
+                (app/'App_Data'/'notes'/'original').rglob('*.pdf')
+            )
+
+            print(
+                'PASS SV02 HTTP 07: denied upload created no row or file'
+            )
+
             upload_key=str(uuid.uuid4())
             upload_headers={'Idempotency-Key':upload_key}
             api(submit,token=seller,form=dict(fields,Document=fields['Document'][:61]),ok=(400,),headers=upload_headers)
@@ -605,7 +748,65 @@ def run():
             print('PASS: request stages, notification isolation, one-page preview and document access')
 
 
+
+
+            order_count = sql(
+                'SELECT count(*) FROM "Orders";'
+            )
+
+            with expired_verification(verification):
+                api(
+                    preview_path,
+                    token=buyer,
+                    ok=(404,)
+                )
+
+                print(
+                    'PASS SV02 HTTP 08: expired buyer preview denied'
+                )
+
+                api(
+                    '/api/orders',
+                    dict(noteSubmissionId=note['id']),
+                    buyer,
+                    ok=(403,)
+                )
+
+                print(
+                    'PASS SV02 HTTP 09: expired buyer order denied'
+                )
+
+            assert sql(
+                'SELECT count(*) FROM "Orders";'
+            ) == order_count
+
+            print(
+                'PASS SV02 HTTP 10: denied order created no row'
+            )
+
+            restored_preview = api(
+                preview_path,
+                token=buyer
+            )
+
+            assert restored_preview.startswith(b'%PDF-')
+
+            print(
+                'PASS SV02 HTTP 11: valid preview access restored'
+            )
+
             order=api('/api/orders',dict(noteSubmissionId=note['id']),buyer)
+
+            assert order['id']
+
+            print(
+                'PASS SV02 HTTP 12: valid order creation restored'
+            )
+
+            print(
+                'SV-02 HTTP AUTHORIZATION: 12/12 PASSED'
+            )
+
             assert order['status']=='PendingPayment'
             order_path='/api/orders/'+order['id']
             api(order_path+'/cancel',data={},token=seller,ok=(404,))
