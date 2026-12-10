@@ -23,6 +23,26 @@ public sealed class StudentEligibilityService(
                 (x.ExpiresAt == null || x.ExpiresAt > now));
     }
 
+    public IQueryable<StudentVerification> ActiveCanonicalFor(
+        Guid userId,
+        DateTimeOffset now)
+    {
+        return ActiveFor(userId, now)
+            .Where(v =>
+                userId != Guid.Empty &&
+                v.UniversityId != null &&
+                v.AcademicUnitId != null &&
+                v.AcademicProgramId != null &&
+                v.UniversityId != Guid.Empty &&
+                v.AcademicUnitId != Guid.Empty &&
+                v.AcademicProgramId != Guid.Empty &&
+                db.AcademicPrograms.Any(p =>
+                    p.Id == v.AcademicProgramId &&
+                    p.AcademicUnitId == v.AcademicUnitId &&
+                    p.AcademicUnit.UniversityId ==
+                        v.UniversityId));
+    }
+
     public async Task<StudentEligibilityDecision> DecideCanonicalAsync(
         Guid userId,
         AcademicEligibilityScope scope,
@@ -80,19 +100,14 @@ public sealed class StudentEligibilityService(
         if (userId == Guid.Empty || !scope.IsComplete)
             return Task.FromResult(false);
 
-        return ActiveFor(userId, now).AnyAsync(
+        return ActiveCanonicalFor(userId, now).AnyAsync(
             verification =>
                 verification.UniversityId ==
                     scope.UniversityId &&
                 verification.AcademicUnitId ==
                     scope.AcademicUnitId &&
                 verification.AcademicProgramId ==
-                    scope.AcademicProgramId &&
-                db.AcademicPrograms.Any(p =>
-                    p.Id == scope.AcademicProgramId &&
-                    p.AcademicUnitId == scope.AcademicUnitId &&
-                    p.AcademicUnit.UniversityId ==
-                        scope.UniversityId),
+                    scope.AcademicProgramId,
             cancellationToken);
     }
 

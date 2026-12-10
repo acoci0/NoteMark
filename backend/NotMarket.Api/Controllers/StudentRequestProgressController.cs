@@ -13,9 +13,11 @@ namespace NotMarket.Api.Controllers;
 [ApiController]
 [Route("api/student/note-requests")]
 [Authorize(Policy = "StudentOnly")]
+[TypeFilter(typeof(NotMarket.Api.Services.StudentPartitionFilter))]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class StudentRequestProgressController(
-    AppDbContext db, INoteDocumentStorage storage, ILogger<StudentRequestProgressController> logger,
+    AppDbContext db,
+    NotMarket.Api.Services.AccountPartitionService accountPartitions, INoteDocumentStorage storage, ILogger<StudentRequestProgressController> logger,
     IStudentEligibilityService eligibility) : ControllerBase
 {
     private const int MaxPdfBytes = 15 * 1024 * 1024;
@@ -29,15 +31,15 @@ public sealed class StudentRequestProgressController(
     ];
 
     private IQueryable<NoteSubmission> ReadyNotes =>
-        db.NoteSubmissions.AsNoTracking().Where(n =>
+        accountPartitions.SubmissionsForStudent(BuyerId).AsNoTracking().Where(n =>
             n.Status == NoteSubmissionStatus.Approved && n.SalePrice > 0 &&
             n.PdfGeneratedAt != null && n.GeneratedPdfBlobPath != null &&
             n.GeneratedPdfBlobPath.Trim() != "" && n.Seller.Status == AccountStatus.Active);
 
     private IQueryable<NoteRequest> OwnedRequests(Guid buyer) =>
-        db.NoteRequests.AsNoTracking().Where(r =>
+        accountPartitions.RequestsForStudent(BuyerId).AsNoTracking().Where(r =>
             r.BuyerId == buyer && r.LifecycleStatus != NoteRequestLifecycle.Deleted &&
-            db.Users.Any(u => u.Id == buyer && u.Status == AccountStatus.Active));
+            accountPartitions.UsersForStudent(BuyerId).Any(u => u.Id == buyer && u.Status == AccountStatus.Active));
 
     private Guid? BuyerId => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
@@ -53,7 +55,13 @@ public sealed class StudentRequestProgressController(
         else
         {
             var cutoff = DateTimeOffset.UtcNow.AddDays(-60);
-            owned = owned.OrderByDescending(r => r.Submissions.Any(n =>
+            owned = owned.OrderByDescending(r => r.Submissions.Where(n =>
+                n.Seller.Role == UserRole.Student &&
+                n.Seller.IsTestAccount != null &&
+                db.Users.Any(u =>
+                    u.Id == r.BuyerId &&
+                    u.Role == UserRole.Student &&
+                    u.IsTestAccount == n.Seller.IsTestAccount)).Any(n =>
                     n.CreatedAt >= cutoff || n.PdfGeneratedAt >= cutoff))
                 .ThenByDescending(r => r.CreatedAt).Take(250);
         }
@@ -61,9 +69,21 @@ public sealed class StudentRequestProgressController(
         var rows = await owned.Select(r => new
         {
             r.Id, r.CourseName, r.Topic, r.LessonDateFrom, r.LessonDateTo, r.LifecycleStatus, r.ExpiredAt,
-            UploadedAt = r.Submissions.Min(n => (DateTimeOffset?)n.CreatedAt),
+            UploadedAt = r.Submissions.Where(n =>
+                n.Seller.Role == UserRole.Student &&
+                n.Seller.IsTestAccount != null &&
+                db.Users.Any(u =>
+                    u.Id == r.BuyerId &&
+                    u.Role == UserRole.Student &&
+                    u.IsTestAccount == n.Seller.IsTestAccount)).Min(n => (DateTimeOffset?)n.CreatedAt),
             ReadyAt = ready.Where(n => n.RequestId == r.Id).Max(n => n.PdfGeneratedAt),
-            Reviewing = r.Submissions.Any(n => InReview.Contains(n.Status)),
+            Reviewing = r.Submissions.Where(n =>
+                n.Seller.Role == UserRole.Student &&
+                n.Seller.IsTestAccount != null &&
+                db.Users.Any(u =>
+                    u.Id == r.BuyerId &&
+                    u.Role == UserRole.Student &&
+                    u.IsTestAccount == n.Seller.IsTestAccount)).Any(n => InReview.Contains(n.Status)),
         }).ToListAsync(ct);
 
         if (requestId.HasValue && rows.Count == 0) return NotFound();
@@ -84,7 +104,7 @@ public sealed class StudentRequestProgressController(
         var cutoff = DateTimeOffset.UtcNow.AddDays(-60);
         await NoteRequestExpiry.CloseDueAsync(db, DateTimeOffset.UtcNow, ct, buyer);
         var owned = OwnedRequests(buyer);
-        var submitted = await db.NoteSubmissions.AsNoTracking()
+        var submitted = await accountPartitions.SubmissionsForStudent(BuyerId).AsNoTracking()
             .Where(n => owned.Any(r => r.Id == n.RequestId) && n.CreatedAt >= cutoff)
             .OrderByDescending(n => n.CreatedAt).ThenBy(n => n.Id).Take(40)
             .Select(n => new { n.Id, n.RequestId, n.Request.CourseName, n.Request.Topic,
@@ -142,14 +162,18 @@ public sealed class StudentRequestProgressController(
         if (BuyerId is not { } buyer) return Unauthorized();
         var now = eligibility.UtcNow;
         var activeVerifications =
-            eligibility.ActiveFor(buyer, now);
+            eligibility.ActiveCanonicalFor(buyer, now);
 
         var path = await ReadyNotes
             .Where(n => n.Id == noteId && n.RequestId == requestId &&
                 OwnedRequests(buyer).Any(r => r.Id == n.RequestId) &&
+                n.Request.UniversityId != null &&
+                n.Request.AcademicUnitId != null &&
+                n.Request.AcademicProgramId != null &&
                 activeVerifications.Any(v =>
-                    v.UniversityName == n.Request.UniversityName &&
-                    v.DepartmentName == n.Request.DepartmentName))
+                    v.UniversityId == n.Request.UniversityId &&
+                    v.AcademicUnitId == n.Request.AcademicUnitId &&
+                    v.AcademicProgramId == n.Request.AcademicProgramId))
             .Select(n => n.GeneratedPdfBlobPath).SingleOrDefaultAsync(ct);
         if (path is null) return NotFound();
         if (!await PreviewSlots.WaitAsync(0, ct))

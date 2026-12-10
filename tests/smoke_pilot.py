@@ -175,7 +175,7 @@ def run():
                 email=f'qa-{name}-{secrets.token_hex(3)}@example.com'
                 pw=secrets.token_hex(16)+'Qa1!'
                 api('/api/auth/student/register',dict(firstName='NotMark',lastName=name,email=email,password=pw,
-                    confirmPassword=pw,informationConfirmed=True,privacyNoticeAcknowledged=True))
+                    confirmPassword=pw,informationConfirmed=True,privacyNoticeAcknowledged=True, isTestAccount=True))
                 token=api('/api/auth/student/login',dict(email=email,password=pw))['accessToken']
                 # EG01_HTTP_REGRESSION
                 from zoneinfo import ZoneInfo
@@ -431,10 +431,129 @@ def run():
                 'PASS SV02 HTTP 03: rejected requests created no rows'
             )
 
+            # SV03_HTTP_CANONICAL_CREATION
+            canonical_scope = sql(
+                """SELECT "UniversityId"::text || '|' ||
+                          "AcademicUnitId"::text || '|' ||
+                          "AcademicProgramId"::text
+                   FROM "StudentVerifications"
+                   WHERE "Id"=:'id'::uuid;""",
+                id=verification
+            ).split('|')
+
+            assert len(canonical_scope) == 3
+
+            canonical_uni, canonical_unit, canonical_program = (
+                canonical_scope
+            )
+
+            assert canonical_uni == uni
+            assert canonical_unit == unit
+            assert canonical_program == prog
+
+            before_canonical = sql(
+                'SELECT count(*) FROM "NoteRequests";'
+            )
+
+            # A legacy verification with incomplete canonical IDs
+            # cannot authorize a new request.
+            sql(
+                """UPDATE "StudentVerifications"
+                   SET "AcademicProgramId"=NULL
+                   WHERE "Id"=:'id'::uuid;""",
+                id=verification
+            )
+
+            try:
+                api(
+                    authorization_path,
+                    test_request,
+                    buyer,
+                    ok=(403,)
+                )
+
+                print(
+                    'PASS SV03 HTTP 01: incomplete canonical scope denied'
+                )
+
+            finally:
+                sql(
+                    """UPDATE "StudentVerifications"
+                       SET "AcademicProgramId"=:'program'::uuid
+                       WHERE "Id"=:'id'::uuid;""",
+                    id=verification,
+                    program=canonical_program
+                )
+
+            # Individual foreign keys may be valid while
+            # the combined academic hierarchy is invalid.
+            other_unit = sql(
+                """SELECT "Id"::text
+                   FROM "AcademicUnits"
+                   WHERE "Id"<>:'unit'::uuid
+                   ORDER BY "Id"
+                   LIMIT 1;""",
+                unit=canonical_unit
+            )
+
+            assert other_unit, "Second academic unit required"
+
+            sql(
+                """UPDATE "StudentVerifications"
+                   SET "AcademicUnitId"=:'unit'::uuid
+                   WHERE "Id"=:'id'::uuid;""",
+                id=verification,
+                unit=other_unit
+            )
+
+            try:
+                api(
+                    authorization_path,
+                    test_request,
+                    buyer,
+                    ok=(403,)
+                )
+
+                print(
+                    'PASS SV03 HTTP 02: inconsistent hierarchy denied'
+                )
+
+            finally:
+                sql(
+                    """UPDATE "StudentVerifications"
+                       SET "AcademicUnitId"=:'unit'::uuid
+                       WHERE "Id"=:'id'::uuid;""",
+                    id=verification,
+                    unit=canonical_unit
+                )
+
+            assert sql(
+                'SELECT count(*) FROM "NoteRequests";'
+            ) == before_canonical
+
+            print(
+                'PASS SV03 HTTP 03: invalid scope created no request'
+            )
+
             rq=api('/api/student/note-requests',dict(verificationId=verification,classLevel=2,courseName='Analiz',
                 topic='İşaretler ve Ölçüm',contentType='NoteOnly',priority='Urgent'),buyer)
             assert any(x['id']==rq['id'] for x in api('/api/student/note-requests/marketplace',token=seller))
             request_path='/api/student/note-requests'
+
+            stored_scope = sql(
+                """SELECT "UniversityId"::text || '|' ||
+                          "AcademicUnitId"::text || '|' ||
+                          "AcademicProgramId"::text
+                   FROM "NoteRequests"
+                   WHERE "Id"=:'id'::uuid;""",
+                id=rq['id']
+            ).split('|')
+
+            assert stored_scope == canonical_scope
+
+            print(
+                'PASS SV03 HTTP 04: canonical scope persisted correctly'
+            )
 
             with expired_verification(seller_verification):
                 board = api(
@@ -460,6 +579,326 @@ def run():
 
             print(
                 'PASS SV02 HTTP 05: marketplace restored'
+            )
+
+            # SV03_HTTP_CANONICAL_MARKETPLACE
+
+            def marketplace_contains_request():
+                return any(
+                    item['id'] == rq['id']
+                    for item in api(
+                        request_path + '/marketplace',
+                        token=seller
+                    )
+                )
+
+            assert marketplace_contains_request()
+
+            @contextmanager
+            def temporary_seller_scope(scope_sql, **params):
+                sql(
+                    'UPDATE "StudentVerifications" SET '
+                    + scope_sql
+                    + """ WHERE "Id"=:'id'::uuid;""",
+                    id=seller_verification,
+                    **params
+                )
+                try:
+                    yield
+                finally:
+                    sql(
+                        """UPDATE "StudentVerifications"
+                           SET "UniversityId"=:'university'::uuid,
+                               "AcademicUnitId"=:'unit'::uuid,
+                               "AcademicProgramId"=:'program'::uuid
+                           WHERE "Id"=:'id'::uuid;""",
+                        id=seller_verification,
+                        university=canonical_uni,
+                        unit=canonical_unit,
+                        program=canonical_program
+                    )
+
+            # Display names are not authorization credentials.
+            sql(
+                """UPDATE "NoteRequests"
+                   SET "UniversityName"='Renamed synthetic university',
+                       "DepartmentName"='Renamed synthetic program'
+                   WHERE "Id"=:'id'::uuid;""",
+                id=rq['id']
+            )
+
+            try:
+                assert marketplace_contains_request()
+
+                print(
+                    'PASS SV03 HTTP 05: display name independence'
+                )
+            finally:
+                sql(
+                    """UPDATE "NoteRequests" r
+                       SET "UniversityName"=v."UniversityName",
+                           "DepartmentName"=v."DepartmentName"
+                       FROM "StudentVerifications" v
+                       WHERE r."Id"=:'id'::uuid
+                         AND v."Id"=:'verification'::uuid;""",
+                    id=rq['id'],
+                    verification=verification
+                )
+
+            # A different faculty containing a program
+            # with the exact same display name.
+            duplicate_unit = str(uuid.uuid4())
+            duplicate_program = str(uuid.uuid4())
+
+            sql(
+                """INSERT INTO "AcademicUnits"
+                   ("Id", "UniversityId", "Name",
+                    "NormalizedName", "UnitType",
+                    "IsActive", "CreatedAt")
+                   VALUES
+                   (:'id'::uuid, :'university'::uuid,
+                    'Synthetic SV03 Faculty',
+                    'SYNTHETIC SV03 FACULTY',
+                    'Faculty', true, now());""",
+                id=duplicate_unit,
+                university=canonical_uni
+            )
+
+            sql(
+                """INSERT INTO "AcademicPrograms"
+                   ("Id", "AcademicUnitId", "Name",
+                    "NormalizedName", "IsActive",
+                    "IsSelectable", "CreatedAt")
+                   SELECT :'id'::uuid, :'unit'::uuid,
+                          "Name", "NormalizedName",
+                          true, true, now()
+                   FROM "AcademicPrograms"
+                   WHERE "Id"=:'program'::uuid;""",
+                id=duplicate_program,
+                unit=duplicate_unit,
+                program=canonical_program
+            )
+
+            with temporary_seller_scope(
+                """"AcademicUnitId"=:'unit'::uuid,
+                   "AcademicProgramId"=:'program'::uuid""",
+                unit=duplicate_unit,
+                program=duplicate_program
+            ):
+                assert not marketplace_contains_request()
+
+                print(
+                    'PASS SV03 HTTP 06: same name different program denied'
+                )
+
+            with temporary_seller_scope(
+                '"AcademicProgramId"=NULL'
+            ):
+                assert not marketplace_contains_request()
+
+                print(
+                    'PASS SV03 HTTP 07: incomplete seller scope denied'
+                )
+
+            with temporary_seller_scope(
+                """"AcademicUnitId"=:'unit'::uuid""",
+                unit=duplicate_unit
+            ):
+                assert not marketplace_contains_request()
+
+                print(
+                    'PASS SV03 HTTP 08: inconsistent seller hierarchy denied'
+                )
+
+            # Unresolved historical requests remain in storage
+            # but cannot create new marketplace access.
+            sql(
+                """UPDATE "NoteRequests"
+                   SET "UniversityId"=NULL,
+                       "AcademicUnitId"=NULL,
+                       "AcademicProgramId"=NULL
+                   WHERE "Id"=:'id'::uuid;""",
+                id=rq['id']
+            )
+
+            try:
+                assert not marketplace_contains_request()
+
+                print(
+                    'PASS SV03 HTTP 09: unresolved legacy request hidden'
+                )
+
+                assert api(
+                    request_path + '/' + rq['id'],
+                    token=buyer
+                )['id'] == rq['id']
+
+            finally:
+                sql(
+                    """UPDATE "NoteRequests"
+                       SET "UniversityId"=:'university'::uuid,
+                           "AcademicUnitId"=:'unit'::uuid,
+                           "AcademicProgramId"=:'program'::uuid
+                       WHERE "Id"=:'id'::uuid;""",
+                    id=rq['id'],
+                    university=canonical_uni,
+                    unit=canonical_unit,
+                    program=canonical_program
+                )
+
+            assert marketplace_contains_request()
+
+            print(
+                'PASS SV03 HTTP 10: canonical marketplace access restored'
+            )
+
+            # SV03_HTTP_CANONICAL_SUBMISSIONS
+
+            canonical_submit = '/api/student/note-submissions'
+
+            canonical_fields = dict(
+                RequestId=rq['id'],
+                Title='SV03 synthetic upload',
+                Document=pdf('sv03-canonical-upload')
+            )
+
+            before_submissions = sql(
+                'SELECT count(*) FROM "NoteSubmissions";'
+            )
+
+            before_attempts = sql(
+                'SELECT count(*) FROM "NoteSubmissionAttempts";'
+            )
+
+            def original_files():
+                return {
+                    str(path)
+                    for directory in (
+                        app / 'App_Data' / 'notes' / 'original',
+                        Path(work) / 'notes' / 'original'
+                    )
+                    for path in directory.rglob('*.pdf')
+                }
+
+            before_files = original_files()
+
+            def denied_canonical_upload():
+                key = str(uuid.uuid4())
+
+                api(
+                    canonical_submit,
+                    token=seller,
+                    form=canonical_fields,
+                    headers={'Idempotency-Key': key},
+                    ok=(403,)
+                )
+
+                attempt = (
+                    canonical_submit
+                    + '/attempts/' + rq['id']
+                    + '/' + key
+                )
+
+                assert api(
+                    attempt, token=seller
+                ) == {'state': 'unknown'}
+
+                return attempt
+
+            with temporary_seller_scope(
+                """"AcademicUnitId"=:'unit'::uuid,
+                   "AcademicProgramId"=:'program'::uuid""",
+                unit=duplicate_unit,
+                program=duplicate_program
+            ):
+                attempt = denied_canonical_upload()
+
+                print(
+                    'PASS SV03 HTTP 11: same name different program upload denied'
+                )
+
+                assert api(
+                    attempt + '/close',
+                    token=seller,
+                    method='POST'
+                ) == {'state': 'unknown'}
+
+                print(
+                    'PASS SV03 HTTP 12: unauthorized attempt close denied'
+                )
+
+            with temporary_seller_scope(
+                '"AcademicProgramId"=NULL'
+            ):
+                denied_canonical_upload()
+
+                print(
+                    'PASS SV03 HTTP 13: incomplete seller scope upload denied'
+                )
+
+            with temporary_seller_scope(
+                """"AcademicUnitId"=:'unit'::uuid""",
+                unit=duplicate_unit
+            ):
+                denied_canonical_upload()
+
+                print(
+                    'PASS SV03 HTTP 14: inconsistent hierarchy upload denied'
+                )
+
+            sql(
+                """UPDATE "NoteRequests"
+                   SET "UniversityId"=NULL,
+                       "AcademicUnitId"=NULL,
+                       "AcademicProgramId"=NULL
+                   WHERE "Id"=:'id'::uuid;""",
+                id=rq['id']
+            )
+
+            try:
+                denied_canonical_upload()
+
+                print(
+                    'PASS SV03 HTTP 15: unresolved legacy request upload denied'
+                )
+
+            finally:
+                sql(
+                    """UPDATE "NoteRequests"
+                       SET "UniversityId"=:'university'::uuid,
+                           "AcademicUnitId"=:'unit'::uuid,
+                           "AcademicProgramId"=:'program'::uuid
+                       WHERE "Id"=:'id'::uuid;""",
+                    id=rq['id'],
+                    university=canonical_uni,
+                    unit=canonical_unit,
+                    program=canonical_program
+                )
+
+            assert sql(
+                'SELECT count(*) FROM "NoteSubmissions";'
+            ) == before_submissions
+
+            assert sql(
+                'SELECT count(*) FROM "NoteSubmissionAttempts";'
+            ) == before_attempts
+
+            assert original_files() == before_files
+
+            print(
+                'PASS SV03 HTTP 16: denied uploads created no rows, attempts or files'
+            )
+
+            sql(
+                """DELETE FROM "AcademicPrograms"
+                   WHERE "Id"=:'id'::uuid;""",
+                id=duplicate_program
+            )
+
+            sql(
+                """DELETE FROM "AcademicUnits"
+                   WHERE "Id"=:'id'::uuid;""",
+                id=duplicate_unit
             )
 
             dated=dict(verificationId=verification,classLevel=2,courseName='Analiz',contentType='NoteOnly')
@@ -599,7 +1038,32 @@ def run():
             api(submit,token=seller,form=dict(fields,Document=fields['Document'][:61]),ok=(400,),headers=upload_headers)
             print('PASS: legacy keyless POST fails closed before file and row creation')
             stall_review.set()
-            note=api(submit,token=seller,form=fields,ok=(202,),headers=upload_headers)
+            sql(
+                """UPDATE "StudentVerifications"
+                   SET "UniversityName"='Synthetic renamed university',
+                       "DepartmentName"='Synthetic renamed department'
+                   WHERE "Id"=:'id'::uuid;""",
+                id=seller_verification
+            )
+
+            try:
+                note=api(submit,token=seller,form=fields,ok=(202,),headers=upload_headers)
+
+                print(
+                    'PASS SV03 HTTP 17: canonical upload independent of display names'
+                )
+
+            finally:
+                sql(
+                    """UPDATE "StudentVerifications" seller
+                       SET "UniversityName"=buyer."UniversityName",
+                           "DepartmentName"=buyer."DepartmentName"
+                       FROM "StudentVerifications" buyer
+                       WHERE seller."Id"=:'seller'::uuid
+                         AND buyer."Id"=:'buyer'::uuid;""",
+                    seller=seller_verification,
+                    buyer=verification
+                )
             attempt_path=submit+'/attempts/'+rq['id']+'/'
             result=api(attempt_path+upload_key,token=seller)
             assert result['state']=='saved' and result['submission']['id']==note['id']
@@ -784,6 +1248,173 @@ def run():
                 'PASS SV02 HTTP 10: denied order created no row'
             )
 
+            # SV03_HTTP_CANONICAL_PREVIEW_ORDERS
+
+            @contextmanager
+            def temporary_buyer_scope(scope_sql, **params):
+                sql(
+                    'UPDATE "StudentVerifications" SET '
+                    + scope_sql
+                    + """ WHERE "Id"=:'id'::uuid;""",
+                    id=verification,
+                    **params
+                )
+                try:
+                    yield
+                finally:
+                    sql(
+                        """UPDATE "StudentVerifications"
+                           SET "UniversityId"=:'university'::uuid,
+                               "AcademicUnitId"=:'unit'::uuid,
+                               "AcademicProgramId"=:'program'::uuid
+                           WHERE "Id"=:'id'::uuid;""",
+                        id=verification,
+                        university=canonical_uni,
+                        unit=canonical_unit,
+                        program=canonical_program
+                    )
+
+            def deny_preview_and_order():
+                api(
+                    preview_path,
+                    token=buyer,
+                    ok=(404,)
+                )
+
+                api(
+                    '/api/orders',
+                    dict(noteSubmissionId=note['id']),
+                    buyer,
+                    ok=(403,)
+                )
+
+            payment_count = sql(
+                'SELECT count(*) FROM "Payments";'
+            )
+
+            alternative = sql(
+                """SELECT u."UniversityId"::text || '|' ||
+                          u."Id"::text || '|' ||
+                          p."Id"::text
+                   FROM "AcademicPrograms" p
+                   JOIN "AcademicUnits" u
+                     ON u."Id"=p."AcademicUnitId"
+                   WHERE p."Id"<>:'program'::uuid
+                   ORDER BY p."Id"
+                   LIMIT 1;""",
+                program=canonical_program
+            ).split('|')
+
+            assert len(alternative) == 3
+
+            # Keep the original display names, change only IDs.
+            with temporary_buyer_scope(
+                """"UniversityId"=:'university'::uuid,
+                    "AcademicUnitId"=:'unit'::uuid,
+                    "AcademicProgramId"=:'program'::uuid""",
+                university=alternative[0],
+                unit=alternative[1],
+                program=alternative[2]
+            ):
+                deny_preview_and_order()
+
+                print(
+                    'PASS SV03 HTTP 18: wrong canonical IDs deny preview and order'
+                )
+
+            with temporary_buyer_scope(
+                '"AcademicProgramId"=NULL'
+            ):
+                deny_preview_and_order()
+
+                print(
+                    'PASS SV03 HTTP 19: incomplete buyer scope denied'
+                )
+
+            with temporary_buyer_scope(
+                """"AcademicUnitId"=:'unit'::uuid""",
+                unit=other_unit
+            ):
+                deny_preview_and_order()
+
+                print(
+                    'PASS SV03 HTTP 20: inconsistent buyer hierarchy denied'
+                )
+
+            sql(
+                """UPDATE "NoteRequests"
+                   SET "UniversityId"=NULL,
+                       "AcademicUnitId"=NULL,
+                       "AcademicProgramId"=NULL
+                   WHERE "Id"=:'id'::uuid;""",
+                id=rq['id']
+            )
+
+            try:
+                deny_preview_and_order()
+
+                print(
+                    'PASS SV03 HTTP 21: unresolved legacy request denied'
+                )
+            finally:
+                sql(
+                    """UPDATE "NoteRequests"
+                       SET "UniversityId"=:'university'::uuid,
+                           "AcademicUnitId"=:'unit'::uuid,
+                           "AcademicProgramId"=:'program'::uuid
+                       WHERE "Id"=:'id'::uuid;""",
+                    id=rq['id'],
+                    university=canonical_uni,
+                    unit=canonical_unit,
+                    program=canonical_program
+                )
+
+            assert sql(
+                'SELECT count(*) FROM "Orders";'
+            ) == order_count
+
+            assert sql(
+                'SELECT count(*) FROM "Payments";'
+            ) == payment_count
+
+            print(
+                'PASS SV03 HTTP 22: denied operations created no orders or payments'
+            )
+
+            @contextmanager
+            def renamed_buyer_verification():
+                sql(
+                    """UPDATE "StudentVerifications"
+                       SET "UniversityName"='Synthetic renamed university',
+                           "DepartmentName"='Synthetic renamed program'
+                       WHERE "Id"=:'id'::uuid;""",
+                    id=verification
+                )
+
+                try:
+                    yield
+                finally:
+                    sql(
+                        """UPDATE "StudentVerifications" v
+                           SET "UniversityName"=r."UniversityName",
+                               "DepartmentName"=r."DepartmentName"
+                           FROM "NoteRequests" r
+                           WHERE v."Id"=:'id'::uuid
+                             AND r."Id"=:'request'::uuid;""",
+                        id=verification,
+                        request=rq['id']
+                    )
+
+            with renamed_buyer_verification():
+                assert api(
+                    preview_path,
+                    token=buyer
+                ).startswith(b'%PDF-')
+
+                print(
+                    'PASS SV03 HTTP 23: preview independent of display names'
+                )
+
             restored_preview = api(
                 preview_path,
                 token=buyer
@@ -795,7 +1426,14 @@ def run():
                 'PASS SV02 HTTP 11: valid preview access restored'
             )
 
-            order=api('/api/orders',dict(noteSubmissionId=note['id']),buyer)
+            with renamed_buyer_verification():
+                order=api('/api/orders',dict(noteSubmissionId=note['id']),buyer)
+
+                assert order['id']
+
+                print(
+                    'PASS SV03 HTTP 24: order independent of display names'
+                )
 
             assert order['id']
 
@@ -851,6 +1489,333 @@ def run():
             if os.environ.get('NOTMARK_QA_REAL_BROWSER') == '1':
                 from pdf_upload_browser import run_pdf_browser
                 run_pdf_browser(base, api, pdf, wait_for, sql, seller, buyer, verification, admin)
+
+            # SV03_ACCOUNT_PARTITION_HTTP: all fixtures are synthetic and local.
+            # Keep this after the existing smoke assertions to avoid changing their counts.
+            from zoneinfo import ZoneInfo
+            import hashlib
+            from decimal import Decimal
+
+            checks = 0
+            def partition_pass(label):
+                nonlocal checks
+                checks += 1
+                print(f'PASS SV03 PARTITION {checks:02}: {label}', flush=True)
+
+            def owner_id(verification_id):
+                return sql('SELECT "UserId" FROM "StudentVerifications" WHERE "Id"=:\'id\'::uuid;', id=verification_id)
+
+            def classification(user_id):
+                return sql('SELECT COALESCE("IsTestAccount"::text, \'null\') FROM "Users" WHERE "Id"=:\'id\'::uuid;', id=user_id)
+
+            def verification_fields(label):
+                return dict(UniversityId=uni, AcademicUnitId=unit, AcademicProgramId=prog,
+                    DocumentIssueDate=datetime.datetime.now(ZoneInfo('Europe/Istanbul')).date().isoformat(),
+                    Document=pdf(label))
+
+            def approve_verification(token, label):
+                v=api('/api/student/verifications',token=token,form=verification_fields(label),ok=(201,))
+                api('/api/admin/verifications/'+v['id']+'/decision',dict(approve=True,reviewNote='Partition QA'),admin)
+                return v['id']
+
+            real_seller_id=owner_id(seller_verification)
+            real_buyer_id=owner_id(verification)
+            assert classification(real_seller_id)==classification(real_buyer_id)=='false'
+            partition_pass('public registration ignores client classification field')
+            dashboard_before=api('/api/admin/dashboard',token=admin)
+            reports_before=api('/api/admin/reports',token=admin)
+            register_path='/api/auth/admin/test-student/register'
+            classification_path='/api/admin/users/account-classification'
+            def create_test_student(label, check_denied=False, origin=None):
+                email=f'qa-partition-{label}-{secrets.token_hex(5)}@example.com'
+                pw=secrets.token_hex(16)+'Qa1!'
+                payload=dict(firstName='Partition',lastName=label,email=email,password=pw,
+                    confirmPassword=pw,informationConfirmed=True,privacyNoticeAcknowledged=True,
+                    isTestAccount=False,role='Admin')
+                if check_denied:
+                    users_before=sql('SELECT count(*) FROM "Users";')
+                    api(register_path,payload,ok=(401,))
+                    api(register_path,payload,buyer,ok=(403,))
+                    assert sql('SELECT count(*) FROM "Users";')==users_before
+                    partition_pass('anonymous and student cannot create test accounts')
+                api(register_path,payload,admin,ok=(201,),origin=origin)
+                login=api('/api/auth/student/login',dict(email=email,password=pw),origin=origin)
+                user_id=login['student']['id']
+                assert classification(user_id)=='true'
+                assert login['student']['role']=='Student'
+                assert sql('''SELECT count(*) FROM "AuditLogs" WHERE "Action"='TEST_ACCOUNT_CREATED'
+                    AND "EntityId"=:'id';''',id=user_id)=='1'
+                return login['accessToken'], user_id
+
+            test_seller,test_seller_id=create_test_student('Seller',True)
+            test_buyer,test_buyer_id=create_test_student('Buyer')
+            partition_pass('admin creates test students and audit records; client role and classification ignored')
+            classifications=api(classification_path,token=admin)
+            assert {x['id']:x['isTestAccount'] for x in classifications}[test_buyer_id] is True
+            api(classification_path,token=buyer,ok=(403,))
+            api(classification_path,ok=(401,))
+            classify='/api/admin/users/'+test_buyer_id+'/account-classification'
+            api(classify,dict(isTestAccount=False),buyer,method='PATCH',ok=(403,))
+            assert api(classify,dict(isTestAccount=False),admin,method='PATCH',ok=(409,))['code']=='ACCOUNT_CLASSIFICATION_IMMUTABLE'
+            assert classification(test_buyer_id)=='true'
+            partition_pass('classification list and immutable update restricted to admins')
+
+            # Simulate a legacy account only in the disposable QA database.
+            sql('UPDATE "Users" SET "IsTestAccount"=NULL WHERE "Id"=:\'id\'::uuid;',id=test_buyer_id)
+            try:
+                for path in (request_path+'/marketplace',request_path+'/mine',request_path+'/progress',
+                             submit,'/api/orders','/api/student/earnings','/api/student/complaints/mine'):
+                    api(path,token=test_buyer,ok=(403,))
+                partition_pass('unclassified account blocked from seven protected read paths')
+                api(classify,dict(isTestAccount=None),admin,method='PATCH',ok=(400,))
+                api(classify,dict(isTestAccount=True),admin,method='PATCH',ok=(204,))
+                api(classify,dict(isTestAccount=True),admin,method='PATCH',ok=(204,))
+                assert classification(test_buyer_id)=='true'
+                assert sql('''SELECT count(*) FROM "AuditLogs" WHERE "Action"='ACCOUNT_CLASSIFIED'
+                    AND "EntityId"=:'id';''',id=test_buyer_id)=='1'
+                partition_pass('legacy classification is audited once; existing JWT sees DB classification')
+            finally:
+                if classification(test_buyer_id)!='true':
+                    sql('UPDATE "Users" SET "IsTestAccount"=true WHERE "Id"=:\'id\'::uuid;',id=test_buyer_id)
+
+            test_seller_ver=approve_verification(test_seller,'partition-test-seller-'+str(uuid.uuid4()))
+            test_buyer_ver=approve_verification(test_buyer,'partition-test-buyer-'+str(uuid.uuid4()))
+            partition_pass('test accounts can obtain valid canonical approvals')
+            # EG-01 currently defines a global document hash uniqueness policy.
+            # This is intentionally recorded, not weakened by the partition tests.
+            vpath='/api/student/verifications'
+            existing_doc=sql('SELECT "DocumentBlobPath" FROM "StudentVerifications" WHERE "Id"=:\'id\'::uuid;',id=verification)
+            existing_pdf=(app/'App_Data'/'student-verifications'/existing_doc).read_bytes()
+            before_docs=sql('SELECT count(*) FROM "StudentVerifications";')
+            duplicate=api(vpath,token=test_buyer,form=dict(verification_fields('duplicate'),Document=existing_pdf),ok=(409,))
+            assert duplicate['code']=='DUPLICATE_DOCUMENT'
+            assert sql('SELECT count(*) FROM "StudentVerifications";')==before_docs
+            partition_pass('EG-01 global duplicate document rule remains enforced across account groups')
+
+            # Hold a pending test verification in a different academic scope only if needed;
+            # use an approved note below for dashboard and use explicit pending status in QA.
+            sql('UPDATE "StudentVerifications" SET "Status"=\'Pending\' WHERE "Id"=:\'id\'::uuid;',id=test_buyer_ver)
+            try:
+                notification_id='verification:'+test_buyer_ver
+                real_notifications=api('/api/admin/notifications',token=admin)
+                test_notifications=api('/api/admin/notifications?isTestAccount=true',token=admin)
+                assert notification_id not in {x['id'] for x in real_notifications['items']}
+                assert notification_id in {x['id'] for x in test_notifications['items']}
+                api('/api/admin/notifications?isTestAccount=true',token=test_buyer,ok=(403,))
+                assert api('/api/admin/dashboard',token=admin)['pendingVerifications']==dashboard_before['pendingVerifications']
+                partition_pass('pending test verification is visible only in test notification view')
+            finally:
+                sql('UPDATE "StudentVerifications" SET "Status"=\'Approved\' WHERE "Id"=:\'id\'::uuid;',id=test_buyer_ver)
+
+            for key in ('totalUsers','activeUsers'):
+                assert api('/api/admin/dashboard',token=admin)[key]==dashboard_before[key]
+            # Admin report fields are defined by the existing DTO, not inferred from display labels.
+            reports_after=api('/api/admin/reports',token=admin)
+            assert reports_after['summary']['totalUsers']==reports_before['summary']['totalUsers']
+            assert reports_after['summary']['verifiedStudents']==reports_before['summary']['verifiedStudents']
+            partition_pass('real admin user and verification counts unchanged by test students')
+
+            def make_request(token, ver, label):
+                return api(request_path,dict(verificationId=ver,classLevel=2,courseName='Analiz',
+                    topic=label,contentType='NoteOnly',priority='Normal'),token,ok=(201,))
+
+            real_request=make_request(buyer,verification,'Partition real request')
+            test_request=make_request(test_buyer,test_buyer_ver,'Partition test request')
+            for actor, own, foreign in ((seller,real_request,test_request),(test_seller,test_request,real_request)):
+                ids={x['id'] for x in api(request_path+'/marketplace',token=actor)}
+                assert own['id'] in ids and foreign['id'] not in ids
+            partition_pass('same academic scope, marketplace isolated in both directions with positive controls')
+
+            def snapshot_denied():
+                counts=tuple(sql(f'SELECT count(*) FROM "{table}";') for table in
+                    ('NoteRequests','NoteSubmissions','NoteSubmissionAttempts','Orders','Payments','Complaints'))
+                originals=sorted(str(p.relative_to(app)) for p in (app/'App_Data'/'notes'/'original').rglob('*.pdf'))
+                return counts,originals
+
+            before_denials=snapshot_denied()
+            for actor, foreign in ((buyer,test_request),(test_buyer,real_request)):
+                path=request_path+'/'+foreign['id']
+                api(path,token=actor,ok=(404,))
+                api(path+'/lifecycle',dict(status='Paused'),actor,method='PUT',ok=(404,))
+                api(path,token=actor,method='DELETE',ok=(404,))
+                api(path+'/ready-notes',token=actor,ok=(404,))
+                api(request_path+'/progress?requestId='+foreign['id'],token=actor,ok=(404,))
+            partition_pass('cross-partition request detail, lifecycle, delete and progress denied both ways')
+
+            for actor,foreign in ((seller,test_request),(test_seller,real_request)):
+                key=str(uuid.uuid4())
+                api(submit,token=actor,form=dict(RequestId=foreign['id'],Title='Partition denied',Document=pdf(key)),
+                    headers={'Idempotency-Key':key},ok=(404,))
+                path=submit+'/attempts/'+foreign['id']+'/'+key
+                assert api(path,token=actor)=={'state':'unknown'}
+                assert api(path+'/close',data={},token=actor)=={'state':'unknown'}
+            assert snapshot_denied()==before_denials
+            for actor,item in ((buyer,real_request),(test_buyer,test_request)):
+                assert api(request_path+'/'+item['id'],token=actor)['lifecycleStatus']=='Active'
+            partition_pass('cross upload and attempt close denied; no new rows or original PDF files')
+
+            # Existing real note is already approved; create a ready test note through normal workflow.
+            if fixture_mode and single_page_marker.exists():
+                single_page_marker.unlink()
+            test_note=api(submit,token=test_seller,form=dict(RequestId=test_request['id'],Title='Partition test PDF',
+                Document=pdf('partition-test-note')),headers={'Idempotency-Key':str(uuid.uuid4())},ok=(202,))
+            test_detail=submit+'/'+test_note['id']
+            wait_for(lambda: api(test_detail,token=test_seller)['status']=='ManualReview','Test note review missing')
+            api('/api/admin/notes/'+test_note['id']+'/decision',dict(approve=True,reviewNote='Partition QA',
+                salePrice=test_request['suggestedMinPrice']),admin)
+            wait_for(lambda: api(test_detail,token=test_seller).get('generatedPdfAvailable'),'Test note PDF missing')
+            assert api(test_detail+'/generated-document',token=test_seller).startswith(b'%PDF-')
+            test_preview=request_path+'/'+test_request['id']+'/ready-notes/'+test_note['id']+'/preview'
+            assert api(test_preview,token=test_buyer).startswith(b'%PDF-')
+            assert api(preview_path,token=buyer).startswith(b'%PDF-')
+            test_order=api('/api/orders',dict(noteSubmissionId=test_note['id']),test_buyer)
+            assert test_order['status']=='PendingPayment'
+            partition_pass('same-partition PDF upload, approval, preview and order work')
+
+            before_denials=snapshot_denied()
+            for actor,foreign_note,foreign_preview in ((buyer,test_note,test_preview),(test_buyer,note,preview_path)):
+                api(foreign_preview,token=actor,ok=(404,))
+                api('/api/orders',dict(noteSubmissionId=foreign_note['id']),actor,ok=(404,))
+            for actor,foreign_note in ((seller,test_note),(test_seller,note)):
+                path=submit+'/'+foreign_note['id']
+                api(path,token=actor,ok=(404,))
+                api(path+'/generated-document',token=actor,ok=(404,))
+                api(path+'/retry-review',data={},token=actor,ok=(404,))
+            partition_pass('cross-partition PDF detail, download, preview, retry and order creation denied')
+
+            for actor,foreign_order in ((buyer,test_order),(test_buyer,second)):
+                oid=foreign_order['id']; path='/api/orders/'+oid
+                api(path,token=actor,ok=(404,))
+                api(path+'/download',token=actor,ok=(404,))
+                api(path+'/cancel',data={},token=actor,ok=(404,))
+                api('/api/student/complaints/order-options/'+oid,token=actor,ok=(404,))
+                api('/api/student/complaints',dict(category='Order',subject='Partition QA',
+                    description='Synthetic cross partition complaint',relatedEntityId=oid,issueCode='QA'),actor,ok=(404,))
+                assert oid not in {x['id'] for x in api('/api/orders',token=actor)}
+            assert snapshot_denied()==before_denials
+            assert api('/api/orders/'+test_order['id'],token=test_buyer)['status']=='PendingPayment'
+            assert api('/api/orders/'+second['id'],token=buyer)['status']=='PendingPayment'
+            partition_pass('foreign order and complaint paths denied without side effects')
+
+            # Create successful payments only in local QA to exercise paid delivery and earnings.
+            for item in (second,test_order):
+                sql('''UPDATE "Orders" SET "Status"='Paid', "PaidAt"=now() WHERE "Id"=:'id'::uuid;
+                    INSERT INTO "Payments" ("Id","OrderId","Provider","Amount","Currency","Status","CreatedAt","CompletedAt")
+                    SELECT :'payment'::uuid,"Id",'qa-synthetic',"GrossAmount","Currency",'Succeeded',now(),now()
+                    FROM "Orders" WHERE "Id"=:'id'::uuid;''',id=item['id'],payment=str(uuid.uuid4()))
+            for actor,item in ((buyer,second),(test_buyer,test_order)):
+                assert api('/api/orders/'+item['id']+'/download',token=actor).startswith(b'%PDF-')
+            for actor,item in ((buyer,test_order),(test_buyer,second)):
+                api('/api/orders/'+item['id']+'/download',token=actor,ok=(404,))
+            real_sales=api('/api/student/earnings',token=seller)
+            test_sales=api('/api/student/earnings',token=test_seller)
+            assert Decimal(str(real_sales['salesIncome']))==Decimal('90.00')
+            assert Decimal(str(test_sales['salesIncome']))==Decimal(str(test_request['suggestedMinPrice']))*Decimal('0.80')
+            assert real_sales['totalSales']==test_sales['totalSales']==1
+            partition_pass('paid PDF access and 80 percent earnings restricted to matching account group')
+
+            # Model pre-existing mixed-group history without changing the actual API classification contract.
+            sql('UPDATE "Users" SET "IsTestAccount"=true WHERE "Id"=:\'id\'::uuid;',id=real_seller_id)
+            try:
+                api('/api/orders/'+second['id'],token=buyer,ok=(404,))
+                api('/api/orders/'+second['id']+'/download',token=buyer,ok=(404,))
+                assert api('/api/student/earnings',token=seller)['salesIncome']==0
+                assert api('/api/student/earnings',token=buyer)['purchaseExpense']==0
+                assert api(ready_path,token=buyer)==[]
+                assert api(progress_path,token=buyer)[0]['uploadedAt'] is None
+                assert api(progress_path,token=buyer)[0]['readyAt'] is None
+                partition_pass('legacy mixed-group paid records excluded from owner delivery, finance and navigation aggregates')
+            finally:
+                sql('UPDATE "Users" SET "IsTestAccount"=false WHERE "Id"=:\'id\'::uuid;',id=real_seller_id)
+            assert api('/api/orders/'+second['id']+'/download',token=buyer).startswith(b'%PDF-')
+            assert api('/api/student/earnings',token=seller)['totalSales']==1
+            partition_pass('same JWT restores access after local legacy fixture cleanup')
+
+            # Use a unique shared session to prove server classification and partition-aware dedup.
+            session=str(uuid.uuid4())+'-'+str(uuid.uuid4())
+            path='/student/partition-qa'
+            for actor in (test_buyer,None,buyer):
+                api('/api/analytics/visits',dict(sessionId=session,path=path,isTestAccount=False),actor,ok=(202,))
+                api('/api/analytics/visits',dict(sessionId=session,path=path,isTestAccount=False),actor,ok=(204,))
+            digest=hashlib.sha256(session.encode()).hexdigest()
+            # Hash is generated locally from UUIDs, checked before SQL interpolation.
+            assert re.fullmatch('[0-9a-f]{64}',digest)
+            stored=sql(f'''SELECT COALESCE("IsTestAccount"::text,'null') FROM "SiteVisits"
+                WHERE "SessionHash"='{digest}' ORDER BY 1;''').splitlines()
+            assert stored==['false','null','true'],stored
+            assert api('/api/analytics/active-students')['activeCount']==1
+            partition_pass('analytics server classifies real, test and anonymous traffic; dedup and active count correct')
+            print(f'SV-03 ACCOUNT PARTITION HTTP: {checks}/{checks} PASSED',flush=True)
+
+            # SV03_HARDENING_HTTP: keep the 20 partition groups separately counted.
+            # Explicit known real target, test target, test actor, unknown target.
+            sql('''INSERT INTO "AuditLogs" ("ActorUserId","Action","EntityType","EntityId","CreatedAt") VALUES
+                (NULL,'SV03_QA_REAL_AUDIT','ApplicationUser',:'real',now()),
+                (NULL,'SV03_QA_TEST_TARGET','ApplicationUser',:'test',now()),
+                (:'test'::uuid,'SV03_QA_TEST_ACTOR','ApplicationUser',:'real',now()),
+                (NULL,'SV03_QA_UNKNOWN_TARGET','ApplicationUser',:'unknown',now());''',
+                real=real_buyer_id,test=test_buyer_id,unknown=str(uuid.uuid4()))
+            activities=api('/api/admin/dashboard',token=admin)['recentActivities']
+            actions={x['action'] for x in activities}
+            assert 'SV03_QA_REAL_AUDIT' in actions,activities
+            assert not actions.intersection({'SV03_QA_TEST_TARGET','SV03_QA_TEST_ACTOR','SV03_QA_UNKNOWN_TARGET'}),activities
+            assert not any(x['entityId'] in {test_buyer_id,test_seller_id,test_buyer_ver,test_seller_ver} for x in activities),activities
+            print('PASS SV03 HARDENING 01: dashboard audit filters actual target and actor',flush=True)
+
+            # Run simultaneous uploads through different API processes using the
+            # same disposable PostgreSQL database and storage directory.
+            from concurrent.futures import ThreadPoolExecutor
+            with socket.socket() as listener:
+                listener.bind(('127.0.0.1',0))
+                peer_origin=f'http://127.0.0.1:{listener.getsockname()[1]}'
+            peer=start(peer_origin)
+            # Fresh QA peer has its own registration rate-limit budget.
+            race_a,race_a_id=create_test_student('RaceA',origin=peer_origin)
+            race_b,race_b_id=create_test_student('RaceB',origin=peer_origin)
+            race_c,race_c_id=create_test_student('RaceC',origin=peer_origin)
+            verification_files=app/'App_Data'/'student-verifications'
+            def race_uploads(left_token,left_form,right_token,right_form,expected_code,ids):
+                before_count=int(sql('SELECT count(*) FROM "StudentVerifications";'))
+                before_files=set(verification_files.rglob('*.pdf'))
+                gate=threading.Barrier(2)
+                def upload(token,form,origin):
+                    gate.wait(timeout=5)
+                    return api('/api/student/verifications',token=token,form=form,origin=origin,ok=(201,409))
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    left=pool.submit(upload,left_token,left_form,base)
+                    right=pool.submit(upload,right_token,right_form,peer_origin)
+                    results=[left.result(timeout=25),right.result(timeout=25)]
+                winners=[x for x in results if 'id' in x]
+                errors=[x for x in results if 'code' in x]
+                assert len(winners)==len(errors)==1,results
+                assert errors[0]['code']==expected_code,results
+                assert int(sql('SELECT count(*) FROM "StudentVerifications";'))==before_count+1
+                after_files=set(verification_files.rglob('*.pdf'))
+                assert before_files.issubset(after_files) and len(after_files-before_files)==1
+                stored_path=sql('SELECT "DocumentBlobPath" FROM "StudentVerifications" WHERE "Id"=:\'id\'::uuid;',id=winners[0]['id'])
+                assert after_files-before_files=={verification_files/stored_path}
+                assert owner_id(winners[0]['id']) in ids
+            # Delay inserts to make overlapping requests exercise the DB lock,
+            # not merely a naturally sequential request schedule.
+            sql('''CREATE FUNCTION notmark_qa_delay_verification() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$;
+                CREATE TRIGGER notmark_qa_delay_verification BEFORE INSERT ON "StudentVerifications"
+                FOR EACH ROW EXECUTE FUNCTION notmark_qa_delay_verification();''')
+            try:
+                race_uploads(race_a,verification_fields('race-a-one-'+str(uuid.uuid4())),
+                    race_a,verification_fields('race-a-two-'+str(uuid.uuid4())),
+                    'PENDING_VERIFICATION',{race_a_id})
+                print('PASS SV03 HARDENING 02: concurrent same-student distinct PDFs create one pending row and file',flush=True)
+                identical=verification_fields('race-shared-'+str(uuid.uuid4()))
+                race_uploads(race_b,identical,race_c,identical,
+                    'DUPLICATE_DOCUMENT',{race_b_id,race_c_id})
+                print('PASS SV03 HARDENING 03: concurrent same PDF across students creates one row and file',flush=True)
+            finally:
+                sql('''DROP TRIGGER IF EXISTS notmark_qa_delay_verification ON "StudentVerifications";
+                    DROP FUNCTION IF EXISTS notmark_qa_delay_verification();''')
+                peer.terminate()
+                peer.wait(timeout=10)
+            print('SV-03 HARDENING HTTP: 3/3 PASSED',flush=True)
         finally:
             for proc in workers:
                 if proc.poll() is None:
