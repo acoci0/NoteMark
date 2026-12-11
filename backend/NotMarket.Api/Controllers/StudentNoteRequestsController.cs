@@ -14,7 +14,8 @@ namespace NotMarket.Api.Controllers;
 [Route("api/student/note-requests")]
 [Authorize(Policy = "StudentOnly")]
 public sealed class StudentNoteRequestsController(
-    AppDbContext db)
+    AppDbContext db,
+    IStudentEligibilityService eligibility)
     : ControllerBase
 {
     private static readonly int[]
@@ -63,6 +64,9 @@ public sealed class StudentNoteRequestsController(
         if (!NoteRequestPriorityPolicy.TryParse(priority, out var tier))
             return BadRequest(new { message = "Geçersiz talep önceliği filtresi." });
 
+        var activeVerifications =
+            eligibility.ActiveFor(sellerId.Value, now);
+
         var matchingRequests = await db.NoteRequests.AsNoTracking()
             .Where(request => request.BuyerId != sellerId.Value &&
                 request.LifecycleStatus == NoteRequestLifecycle.Active &&
@@ -70,9 +74,7 @@ public sealed class StudentNoteRequestsController(
                 (request.ExpiresAt == null || request.ExpiresAt > now) &&
                 (request.Topic != null || request.LessonDateFrom != null) &&
                 request.ContentType != null &&
-                db.StudentVerifications.Any(v => v.UserId == sellerId.Value &&
-                    v.Status == VerificationStatus.Approved &&
-                    (v.ExpiresAt == null || v.ExpiresAt > now) &&
+                activeVerifications.Any(v =>
                     v.UniversityName == request.UniversityName &&
                     v.DepartmentName == request.DepartmentName))
             .OrderByDescending(r => r.Priority)
@@ -534,22 +536,11 @@ public sealed class StudentNoteRequestsController(
          * doğrulamasından elde edilir.
          */
         var verification =
-            await db.StudentVerifications
-                .AsNoTracking()
-                .SingleOrDefaultAsync(
-                    x =>
-                        x.Id ==
-                            request.VerificationId &&
-                        x.UserId ==
-                            buyerId.Value &&
-                        x.Status ==
-                            VerificationStatus
-                                .Approved &&
-                        (
-                            x.ExpiresAt == null ||
-                            x.ExpiresAt > now
-                        ),
-                    cancellationToken);
+            await eligibility.FindOwnedActiveAsync(
+                buyerId.Value,
+                request.VerificationId,
+                now,
+                cancellationToken);
 
         if (verification is null)
         {

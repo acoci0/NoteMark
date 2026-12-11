@@ -15,7 +15,8 @@ namespace NotMarket.Api.Controllers;
 [Authorize(Policy = "StudentOnly")]
 public sealed class OrdersController(
     AppDbContext db,
-    INoteDocumentStorage storage) : ControllerBase
+    INoteDocumentStorage storage,
+    IStudentEligibilityService eligibility) : ControllerBase
 {
     /*
      * Platformun her satıştan aldığı
@@ -431,26 +432,15 @@ public sealed class OrdersController(
          *
          * öğrenci doğrulaması bulunmalıdır.
          */
-        var hasMatchingVerification =
-            await db.StudentVerifications
-                .AsNoTracking()
-                .AnyAsync(
-                    x =>
-                        x.UserId ==
-                            buyerId.Value &&
-                        x.Status ==
-                            VerificationStatus.Approved &&
-                        (
-                            x.ExpiresAt == null ||
-                            x.ExpiresAt > now
-                        ) &&
-                        x.UniversityName ==
-                            note.Request.UniversityName &&
-                        x.DepartmentName ==
-                            note.Request.DepartmentName,
-                    cancellationToken);
+        var eligibilityDecision =
+            await eligibility.DecideMatchingAsync(
+                buyerId.Value,
+                note.Request.UniversityName,
+                note.Request.DepartmentName,
+                now,
+                cancellationToken);
 
-        if (!hasMatchingVerification)
+        if (!eligibilityDecision.IsAllowed)
         {
             return StatusCode(
                 StatusCodes.Status403Forbidden,

@@ -118,6 +118,9 @@ builder.Services
 builder.Services.AddControllers();
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton<VerificationClock>();
+builder.Services.AddScoped<
+    IStudentEligibilityService,
+    StudentEligibilityService>();
 builder.Services.AddOpenApi();
 
 /*
