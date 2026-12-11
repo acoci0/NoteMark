@@ -46,6 +46,21 @@ jobs:
           --configuration Release
           --no-restore
 
+      - name: EG-01 InMemory regression
+        run: >-
+          dotnet run
+          --project tests/StudentVerification.Regression/StudentVerification.Regression.csproj
+          --configuration Release
+
+      - name: EG-01 PostgreSQL regression
+        env:
+          NOTMARK_EG01_POSTGRES: 'Host=127.0.0.1;Port=55432;Database=postgres;Username=postgres;Password=notmark-ci-local-only'
+        run: >-
+          dotnet run
+          --project tests/StudentVerification.Regression/StudentVerification.Regression.csproj
+          --configuration Release
+          --no-build
+
       - name: PostgreSQL test istemcisi
         run: command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
 

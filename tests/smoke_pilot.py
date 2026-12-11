@@ -171,21 +171,181 @@ def run():
             unit=lookup('units','fen fakültesi',universityId=uni)
             prog=lookup('programs','matematik',academicUnitId=unit)
             admin=api('/api/auth/admin/login',dict(email=admin_email,password=admin_password))['accessToken']
-            def student(name):
+            def student(name, age=0):
                 email=f'qa-{name}-{secrets.token_hex(3)}@example.com'
                 pw=secrets.token_hex(16)+'Qa1!'
                 api('/api/auth/student/register',dict(firstName='NotMark',lastName=name,email=email,password=pw,
                     confirmPassword=pw,informationConfirmed=True,privacyNoticeAcknowledged=True))
                 token=api('/api/auth/student/login',dict(email=email,password=pw))['accessToken']
-                fields=dict(UniversityId=uni,AcademicUnitId=unit,AcademicProgramId=prog,
-                            DocumentIssueDate=datetime.datetime.now(datetime.timezone.utc).date().isoformat(),Document=pdf(email))
-                err=api('/api/student/verifications',token=token,form=dict(fields,Document=fields['Document'][:61]),ok=(400,))
-                assert 'PDF açılamadı' in err['message']
-                ver=api('/api/student/verifications',token=token,form=fields)
-                api('/api/admin/verifications/'+ver['id']+'/decision',dict(approve=True,reviewNote='Synthetic QA'),admin)
+                # EG01_HTTP_REGRESSION
+                from zoneinfo import ZoneInfo
+
+                today = datetime.datetime.now(
+                    ZoneInfo("Europe/Istanbul")
+                ).date()
+
+                issued = today - datetime.timedelta(days=age)
+
+                path = '/api/student/verifications'
+
+                fields = dict(
+                    UniversityId=uni,
+                    AcademicUnitId=unit,
+                    AcademicProgramId=prog,
+                    DocumentIssueDate=issued.isoformat(),
+                    Document=pdf(email)
+                )
+
+                def reject(label, payload, status, code):
+                    before = api(path, token=token)
+
+                    error = api(
+                        path,
+                        token=token,
+                        form=payload,
+                        ok=(status,)
+                    )
+
+                    assert error.get('code') == code, (
+                        label, error
+                    )
+
+                    assert error.get('message'), (
+                        label, error
+                    )
+
+                    assert set(error) == {'code', 'message'}, (
+                        label, error
+                    )
+
+                    after = api(path, token=token)
+
+                    assert before == after, (
+                        label, 'Verification records changed'
+                    )
+
+                    print(
+                        f'PASS HTTP [{name}]: '
+                        f'{label} -> {status} {code}'
+                    )
+
+                for invalid_age in (31, -1):
+                    reject(
+                        f'document age={invalid_age}',
+                        dict(
+                            fields,
+                            DocumentIssueDate=(
+                                today - datetime.timedelta(
+                                    days=invalid_age
+                                )
+                            ).isoformat()
+                        ),
+                        400,
+                        'INVALID_DOCUMENT_DATE'
+                    )
+
+                reject(
+                    'malformed date',
+                    dict(fields, DocumentIssueDate='invalid'),
+                    400,
+                    'INVALID_DOCUMENT_DATE'
+                )
+
+                reject(
+                    'missing date',
+                    {
+                        k: v for k, v in fields.items()
+                        if k != 'DocumentIssueDate'
+                    },
+                    400,
+                    'INVALID_DOCUMENT_DATE'
+                )
+
+                reject(
+                    'missing PDF',
+                    {
+                        k: v for k, v in fields.items()
+                        if k != 'Document'
+                    },
+                    400,
+                    'INVALID_DOCUMENT'
+                )
+
+                reject(
+                    'empty PDF',
+                    dict(fields, Document=b''),
+                    400,
+                    'INVALID_DOCUMENT'
+                )
+
+                reject(
+                    'truncated PDF',
+                    dict(fields, Document=fields['Document'][:61]),
+                    400,
+                    'INVALID_DOCUMENT'
+                )
+
+                before = api(path, token=token)
+
+                ver = api(
+                    path,
+                    token=token,
+                    form=fields,
+                    ok=(201,)
+                )
+
+                after = api(path, token=token)
+
+                assert len(after) == len(before) + 1
+                assert sum(
+                    x['id'] == ver['id'] for x in after
+                ) == 1
+
+                print(
+                    f'PASS HTTP [{name}]: '
+                    f'valid document age={age} -> 201'
+                )
+
+                reject(
+                    'duplicate PDF',
+                    fields,
+                    409,
+                    'DUPLICATE_DOCUMENT'
+                )
+
+                reject(
+                    'pending verification',
+                    dict(
+                        fields,
+                        Document=pdf('pending-' + email)
+                    ),
+                    409,
+                    'PENDING_VERIFICATION'
+                )
+
+                api(
+                    '/api/admin/verifications/'
+                    + ver['id'] + '/decision',
+                    dict(
+                        approve=True,
+                        reviewNote='Synthetic QA'
+                    ),
+                    admin
+                )
+
+                reject(
+                    'active verification',
+                    dict(
+                        fields,
+                        Document=pdf('active-' + email)
+                    ),
+                    409,
+                    'ACTIVE_VERIFICATION'
+                )
+
                 return token,ver['id']
             seller,_=student('Seller')
-            buyer,verification=student('Buyer')
+            buyer,verification=student('Buyer', age=30)
             rq=api('/api/student/note-requests',dict(verificationId=verification,classLevel=2,courseName='Analiz',
                 topic='İşaretler ve Ölçüm',contentType='NoteOnly',priority='Urgent'),buyer)
             assert any(x['id']==rq['id'] for x in api('/api/student/note-requests/marketplace',token=seller))
