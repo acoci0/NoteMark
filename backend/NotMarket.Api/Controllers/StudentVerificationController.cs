@@ -491,6 +491,27 @@ public sealed class StudentVerificationsController(
          * Aynı PDF daha önce herhangi bir
          * doğrulamada kullanılmış mı?
          */
+        // PostgreSQL transaction-scoped locks coordinate every API process.
+        // Lock the student first, then the global document hash, using separate
+        // advisory-lock namespaces. Collisions only serialize unrelated uploads.
+        // ReadCommitted ensures waiting transactions see the committed winner.
+        // The InMemory regression provider intentionally has no SQL locks.
+        await using var transaction = db.Database.IsNpgsql()
+            ? await db.Database.BeginTransactionAsync(
+                System.Data.IsolationLevel.ReadCommitted, cancellationToken)
+            : null;
+
+        if (transaction is not null)
+        {
+            var studentLockKey = userId.Value.ToString("D");
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(730301, hashtext({studentLockKey}))",
+                cancellationToken);
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(730302, hashtext({documentHash}))",
+                cancellationToken);
+        }
+
         var documentAlreadyExists =
             await db.StudentVerifications
                 .AsNoTracking()
@@ -710,7 +731,7 @@ public sealed class StudentVerificationsController(
             await db.SaveChangesAsync(
                 cancellationToken);
         }
-        catch
+        catch (Exception exception)
         {
             /*
              * Veritabanına kayıt işlemi başarısız
@@ -731,8 +752,29 @@ public sealed class StudentVerificationsController(
                     relativePath);
             }
 
+            // Keep the existing global unique index as a second line of defense
+            // (including writes from an older application instance).
+            if (exception is DbUpdateException
+                {
+                    InnerException: Npgsql.PostgresException
+                    {
+                        SqlState: Npgsql.PostgresErrorCodes.UniqueViolation,
+                        ConstraintName: "IX_StudentVerifications_DocumentHash"
+                    }
+                })
+            {
+                return Conflict(new
+                {
+                    code = "DUPLICATE_DOCUMENT",
+                    message = "Bu öğrenci belgesi daha önce sisteme yüklenmiş."
+                });
+            }
+
             throw;
         }
+
+        if (transaction is not null)
+            await transaction.CommitAsync(cancellationToken);
 
         /*
          * Oluşturulan doğrulama kaydını

@@ -15,6 +15,10 @@ public interface IStudentEligibilityService
         Guid userId,
         DateTimeOffset now);
 
+    IQueryable<StudentVerification> ActiveCanonicalFor(
+        Guid userId,
+        DateTimeOffset now);
+
     Task<StudentEligibilityDecision> DecideCanonicalAsync(
         Guid userId,
         AcademicEligibilityScope scope,

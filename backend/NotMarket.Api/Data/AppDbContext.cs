@@ -217,6 +217,10 @@ public sealed class AppDbContext(
         academicUnit.HasKey(
             x => x.Id);
 
+        academicUnit.HasAlternateKey(
+                x => new { x.UniversityId, x.Id })
+            .HasName("AK_AcademicUnits_UniversityId_Id");
+
         academicUnit.Property(
                 x => x.CatalogKey)
             .HasMaxLength(150);
@@ -283,6 +287,10 @@ public sealed class AppDbContext(
 
         academicProgram.HasKey(
             x => x.Id);
+
+        academicProgram.HasAlternateKey(
+                x => new { x.AcademicUnitId, x.Id })
+            .HasName("AK_AcademicPrograms_AcademicUnitId_Id");
 
         academicProgram.Property(
                 x => x.CatalogKey)
@@ -417,6 +425,48 @@ public sealed class AppDbContext(
                 x => x.ContentType)
             .HasConversion<string>();
 
+        // The unit must belong to the selected university.
+        noteRequest.HasOne<AcademicUnit>()
+            .WithMany()
+            .HasForeignKey(x => new
+            {
+                x.UniversityId,
+                x.AcademicUnitId
+            })
+            .HasPrincipalKey(x => new
+            {
+                x.UniversityId,
+                x.Id
+            })
+            .OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("FK_NoteRequests_CanonicalUnit");
+
+        // The program must belong to the selected unit.
+        noteRequest.HasOne<AcademicProgram>()
+            .WithMany()
+            .HasForeignKey(x => new
+            {
+                x.AcademicUnitId,
+                x.AcademicProgramId
+            })
+            .HasPrincipalKey(x => new
+            {
+                x.AcademicUnitId,
+                x.Id
+            })
+            .OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("FK_NoteRequests_CanonicalProgram");
+
+        noteRequest.HasIndex(x => new
+        {
+            x.UniversityId,
+            x.AcademicUnitId,
+            x.AcademicProgramId,
+            x.LifecycleStatus
+        })
+        .HasDatabaseName("IX_NoteRequests_CanonicalScope_Lifecycle");
+
+
         noteRequest.Property(x => x.LifecycleStatus)
             .HasMaxLength(16)
             .IsRequired()
@@ -452,6 +502,22 @@ public sealed class AppDbContext(
                     "\"ContentType\" IN ('NoteOnly', 'DetailedSummary') AND " +
                     "\"QuestionCount\" IS NULL" +
                     ")");
+
+                table.HasCheckConstraint(
+                    "CK_NoteRequests_CanonicalScope",
+                    """
+                    (
+                        "UniversityId" IS NULL AND
+                        "AcademicUnitId" IS NULL AND
+                        "AcademicProgramId" IS NULL
+                    )
+                    OR
+                    (
+                        "UniversityId" IS NOT NULL AND
+                        "AcademicUnitId" IS NOT NULL AND
+                        "AcademicProgramId" IS NOT NULL
+                    )
+                    """);
 
                 table.HasCheckConstraint(
                     "CK_NoteRequests_LifecycleStatus",

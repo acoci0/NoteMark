@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
@@ -46,6 +47,23 @@ public sealed class AnalyticsController(AppDbContext db)
             });
         }
 
+        bool? isTestAccount = null;
+
+        if (User.Identity?.IsAuthenticated == true &&
+            Guid.TryParse(
+                User.FindFirstValue(ClaimTypes.NameIdentifier),
+                out var userId))
+        {
+            isTestAccount = await db.Users
+                .AsNoTracking()
+                .Where(x =>
+                    x.Id == userId &&
+                    x.Role == UserRole.Student &&
+                    x.Status == AccountStatus.Active)
+                .Select(x => x.IsTestAccount)
+                .SingleOrDefaultAsync(cancellationToken);
+        }
+
         var sessionHash = Convert.ToHexString(
             SHA256.HashData(
                 Encoding.UTF8.GetBytes(sessionId)))
@@ -58,6 +76,7 @@ public sealed class AnalyticsController(AppDbContext db)
             await db.SiteVisits.AnyAsync(
                 x =>
                     x.SessionHash == sessionHash &&
+                    x.IsTestAccount == isTestAccount &&
                     x.Path == path &&
                     x.VisitedAt >= duplicateCutoff,
                 cancellationToken);
@@ -70,6 +89,7 @@ public sealed class AnalyticsController(AppDbContext db)
         db.SiteVisits.Add(new SiteVisit
         {
             SessionHash = sessionHash,
+            IsTestAccount = isTestAccount,
             Path = path,
             VisitedAt = now
         });
@@ -97,6 +117,7 @@ public sealed class AnalyticsController(AppDbContext db)
             await db.SiteVisits
                 .Where(
                     x =>
+                        x.IsTestAccount == false &&
                         x.VisitedAt >= cutoff &&
                         x.Path.StartsWith(
                             "/student/") &&

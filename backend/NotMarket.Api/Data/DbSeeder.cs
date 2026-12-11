@@ -1043,6 +1043,7 @@ public static class DbSeeder
 
                 Role =
                     UserRole.Student,
+                IsTestAccount = true,
 
                 Status =
                     AccountStatus.Active
@@ -1067,6 +1068,7 @@ public static class DbSeeder
 
                 Role =
                     UserRole.Student,
+                IsTestAccount = true,
 
                 Status =
                     AccountStatus.Active

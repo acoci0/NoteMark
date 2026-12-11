@@ -15,8 +15,10 @@ namespace NotMarket.Api.Controllers;
 [ApiController]
 [Route("api/student/note-submissions")]
 [Authorize(Policy = "StudentOnly")]
+[TypeFilter(typeof(NotMarket.Api.Services.StudentPartitionFilter))]
 public sealed class StudentNoteSubmissionsController(
     AppDbContext db,
+    NotMarket.Api.Services.AccountPartitionService accountPartitions,
     INoteDocumentStorage storage,
     INoteReviewQueue reviewQueue,
     IOptions<OpenAiOptions> openAiOptions,
@@ -45,7 +47,7 @@ public sealed class StudentNoteSubmissionsController(
         }
 
         var submissions =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsForStudent(GetUserId())
                 .AsNoTracking()
                 .Where(
                     x =>
@@ -115,7 +117,7 @@ public sealed class StudentNoteSubmissionsController(
         }
 
         var submission =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsForStudent(GetUserId())
                 .AsNoTracking()
                 .Include(
                     x => x.Request)
@@ -188,7 +190,7 @@ public sealed class StudentNoteSubmissionsController(
         }
 
         var submission =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsForStudent(GetUserId())
                 .AsNoTracking()
                 .SingleOrDefaultAsync(
                     x =>
@@ -293,7 +295,7 @@ public sealed class StudentNoteSubmissionsController(
         }
 
         var submission =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsForStudent(GetUserId())
                 .AsNoTracking()
                 .Where(
                     x =>
@@ -381,7 +383,7 @@ public sealed class StudentNoteSubmissionsController(
         var attempt = await FindAttemptAsync(sellerId, requestId, key, ct);
         if (attempt is not null) return Ok(AttemptResult(attempt));
 
-        var request = await db.NoteRequests.AsNoTracking().SingleOrDefaultAsync(x =>
+        var request = await accountPartitions.RequestsForStudent(GetUserId()).AsNoTracking().SingleOrDefaultAsync(x =>
             x.Id == requestId && x.BuyerId != sellerId, ct);
         if (request is null || !await HasVerificationAsync(sellerId, request, ct))
             return Ok(new { state = "unknown" });
@@ -396,7 +398,7 @@ public sealed class StudentNoteSubmissionsController(
     }
 
     private Task<NoteSubmissionAttempt?> FindAttemptAsync(Guid sellerId, Guid requestId, Guid key, CancellationToken ct) =>
-        db.NoteSubmissionAttempts.AsNoTracking().Include(x => x.Submission)
+        accountPartitions.AttemptsForStudent(GetUserId()).AsNoTracking().Include(x => x.Submission)
             .SingleOrDefaultAsync(x => x.SellerId == sellerId && x.RequestId == requestId && x.Key == key, ct);
 
     private static object AttemptResult(NoteSubmissionAttempt? attempt) => attempt switch
@@ -427,10 +429,13 @@ public sealed class StudentNoteSubmissionsController(
 
     private Task<bool> HasVerificationAsync(Guid sellerId, NoteRequest request, CancellationToken ct)
     {
-        return eligibility.HasMatchingAsync(
+        // SV03_CANONICAL_SUBMISSION
+        return eligibility.HasCanonicalMatchAsync(
             sellerId,
-            request.UniversityName,
-            request.DepartmentName,
+            new AcademicEligibilityScope(
+                request.UniversityId.GetValueOrDefault(),
+                request.AcademicUnitId.GetValueOrDefault(),
+                request.AcademicProgramId.GetValueOrDefault()),
             eligibility.UtcNow,
             ct);
     }
@@ -564,7 +569,7 @@ public sealed class StudentNoteSubmissionsController(
         }
 
         var noteRequest =
-            await db.NoteRequests
+            await accountPartitions.RequestsForStudent(GetUserId())
                 .AsNoTracking()
                 .SingleOrDefaultAsync(
                     x =>
@@ -641,7 +646,7 @@ public sealed class StudentNoteSubmissionsController(
             };
 
         var existingSubmission =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsForStudent(GetUserId())
                 .AsNoTracking()
                 .AnyAsync(
                     x =>
@@ -686,7 +691,7 @@ public sealed class StudentNoteSubmissionsController(
 
             // Re-check after external I/O, including when the expiry worker is asleep.
             var deadlineCheck = DateTimeOffset.UtcNow;
-            var stillActive = await db.NoteRequests.AsNoTracking()
+            var stillActive = await accountPartitions.RequestsForStudent(GetUserId()).AsNoTracking()
                 .AnyAsync(x => x.Id == noteRequest.Id &&
                                x.LifecycleStatus == NoteRequestLifecycle.Active &&
                                (x.ExpiresAt == null || x.ExpiresAt > deadlineCheck), cancellationToken);
@@ -694,6 +699,42 @@ public sealed class StudentNoteSubmissionsController(
             {
                 await TryDeleteDocumentAsync(relativePath);
                 return Conflict(new { message = "Talep yükleme sırasında kapatıldı veya beklemeye alındı." });
+            }
+
+            // Revalidate the current academic scope
+            // after writing the PDF and before persisting
+            // the submission and its idempotency record.
+            var activeCanonicalVerifications =
+                eligibility.ActiveCanonicalFor(
+                    sellerId.Value, eligibility.UtcNow);
+
+            var stillEligible =
+                await accountPartitions.RequestsForStudent(GetUserId()).AsNoTracking()
+                    .AnyAsync(x =>
+                        x.Id == noteRequest.Id &&
+                        x.UniversityId != null &&
+                        x.AcademicUnitId != null &&
+                        x.AcademicProgramId != null &&
+                        x.UniversityId == noteRequest.UniversityId &&
+                        x.AcademicUnitId == noteRequest.AcademicUnitId &&
+                        x.AcademicProgramId == noteRequest.AcademicProgramId &&
+                        activeCanonicalVerifications.Any(v =>
+                            v.UniversityId == x.UniversityId &&
+                            v.AcademicUnitId == x.AcademicUnitId &&
+                            v.AcademicProgramId == x.AcademicProgramId),
+                        cancellationToken);
+
+            if (!stillEligible)
+            {
+                await TryDeleteDocumentAsync(relativePath);
+
+                return StatusCode(
+                    StatusCodes.Status403Forbidden,
+                    new
+                    {
+                        message =
+                            "Bu talebe not gönderebilmek için ilgili üniversite ve bölümde aktif öğrenci doğrulamanız bulunmalıdır."
+                    });
             }
 
             db.NoteSubmissions.Add(submission);

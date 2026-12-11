@@ -339,6 +339,7 @@ builder.Services.AddSingleton<
 builder.Services.AddSingleton<NoteReviewLease>();
 builder.Services.AddHostedService<
     NoteReviewBackgroundService>();
+builder.Services.AddScoped<AccountPartitionService>();
 builder.Services.AddHostedService<NoteRequestExpiryService>();
 
 /*

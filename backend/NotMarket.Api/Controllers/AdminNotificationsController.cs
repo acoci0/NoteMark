@@ -11,7 +11,7 @@ namespace NotMarket.Api.Controllers;
 [Route("api/admin/notifications")]
 [Authorize(Policy = "AdminOnly")]
 public sealed class AdminNotificationsController(
-    AppDbContext db)
+    NotMarket.Api.Services.AccountPartitionService accountPartitions)
     : ControllerBase
 {
     /*
@@ -24,10 +24,11 @@ public sealed class AdminNotificationsController(
     public async Task<
         ActionResult<AdminNotificationSummaryDto>>
         Get(
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            [FromQuery] bool isTestAccount = false)
     {
         var pendingVerificationCount =
-            await db.StudentVerifications
+            await accountPartitions.VerificationsFor(isTestAccount)
                 .AsNoTracking()
                 .CountAsync(
                     x =>
@@ -36,7 +37,7 @@ public sealed class AdminNotificationsController(
                     cancellationToken);
 
         var manualReviewCount =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsFor(isTestAccount)
                 .AsNoTracking()
                 .CountAsync(
                     x =>
@@ -45,7 +46,7 @@ public sealed class AdminNotificationsController(
                     cancellationToken);
 
         var pdfFailedCount =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsFor(isTestAccount)
                 .AsNoTracking()
                 .CountAsync(
                     x =>
@@ -55,7 +56,7 @@ public sealed class AdminNotificationsController(
                     cancellationToken);
 
         var pendingVerifications =
-            await db.StudentVerifications
+            await accountPartitions.VerificationsFor(isTestAccount)
                 .AsNoTracking()
                 .Include(x => x.User)
                 .Where(
@@ -79,7 +80,7 @@ public sealed class AdminNotificationsController(
                     cancellationToken);
 
         var manualReviews =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsFor(isTestAccount)
                 .AsNoTracking()
                 .Include(x => x.Seller)
                 .Include(x => x.Request)
@@ -106,7 +107,7 @@ public sealed class AdminNotificationsController(
                     cancellationToken);
 
         var pdfFailures =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsFor(isTestAccount)
                 .AsNoTracking()
                 .Where(
                     x =>

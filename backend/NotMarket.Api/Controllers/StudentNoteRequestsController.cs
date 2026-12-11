@@ -13,8 +13,10 @@ namespace NotMarket.Api.Controllers;
 [ApiController]
 [Route("api/student/note-requests")]
 [Authorize(Policy = "StudentOnly")]
+[TypeFilter(typeof(NotMarket.Api.Services.StudentPartitionFilter))]
 public sealed class StudentNoteRequestsController(
     AppDbContext db,
+    NotMarket.Api.Services.AccountPartitionService accountPartitions,
     IStudentEligibilityService eligibility)
     : ControllerBase
 {
@@ -65,18 +67,23 @@ public sealed class StudentNoteRequestsController(
             return BadRequest(new { message = "Geçersiz talep önceliği filtresi." });
 
         var activeVerifications =
-            eligibility.ActiveFor(sellerId.Value, now);
+            eligibility.ActiveCanonicalFor(sellerId.Value, now);
 
-        var matchingRequests = await db.NoteRequests.AsNoTracking()
+        var matchingRequests = await accountPartitions.RequestsForStudent(GetUserId()).AsNoTracking()
             .Where(request => request.BuyerId != sellerId.Value &&
                 request.LifecycleStatus == NoteRequestLifecycle.Active &&
                 (priority == null || request.Priority == tier) &&
                 (request.ExpiresAt == null || request.ExpiresAt > now) &&
                 (request.Topic != null || request.LessonDateFrom != null) &&
                 request.ContentType != null &&
+                // SV03_CANONICAL_MARKETPLACE
+                request.UniversityId != null &&
+                request.AcademicUnitId != null &&
+                request.AcademicProgramId != null &&
                 activeVerifications.Any(v =>
-                    v.UniversityName == request.UniversityName &&
-                    v.DepartmentName == request.DepartmentName))
+                    v.UniversityId == request.UniversityId &&
+                    v.AcademicUnitId == request.AcademicUnitId &&
+                    v.AcademicProgramId == request.AcademicProgramId))
             .OrderByDescending(r => r.Priority)
             .ThenByDescending(r => r.CreatedAt).ThenBy(r => r.Id).Take(100)
             .ToListAsync(cancellationToken);
@@ -107,7 +114,7 @@ public sealed class StudentNoteRequestsController(
             requestIds.Length == 0
                 ? new HashSet<Guid>()
                 : (
-                    await db.NoteSubmissions
+                    await accountPartitions.SubmissionsForStudent(GetUserId())
                         .AsNoTracking()
                         .Where(
                             x =>
@@ -184,7 +191,7 @@ public sealed class StudentNoteRequestsController(
         }
 
         await NoteRequestExpiry.CloseDueAsync(db, DateTimeOffset.UtcNow, cancellationToken, buyerId.Value);
-        var query = db.NoteRequests
+        var query = accountPartitions.RequestsForStudent(GetUserId())
             .AsNoTracking()
             .Where(x => x.BuyerId == buyerId.Value &&
                         x.LifecycleStatus != NoteRequestLifecycle.Deleted);
@@ -238,7 +245,7 @@ public sealed class StudentNoteRequestsController(
         await NoteRequestExpiry.CloseDueAsync(db, DateTimeOffset.UtcNow, cancellationToken, buyerId.Value);
 
         var request =
-            await db.NoteRequests
+            await accountPartitions.RequestsForStudent(GetUserId())
                 .AsNoTracking()
                 .SingleOrDefaultAsync(
                     x =>
@@ -285,7 +292,7 @@ public sealed class StudentNoteRequestsController(
         }
 
         await NoteRequestExpiry.CloseDueAsync(db, DateTimeOffset.UtcNow, cancellationToken, buyerId.Value);
-        var current = await db.NoteRequests.AsNoTracking()
+        var current = await accountPartitions.RequestsForStudent(GetUserId()).AsNoTracking()
             .Where(x => x.Id == requestId && x.BuyerId == buyerId.Value &&
                         x.LifecycleStatus != NoteRequestLifecycle.Deleted)
             .Select(x => x.LifecycleStatus)
@@ -304,7 +311,7 @@ public sealed class StudentNoteRequestsController(
             return Conflict(new { message = "Bu durum geçişine izin verilmiyor. Listeyi yenileyin." });
 
         var now = DateTimeOffset.UtcNow;
-        var affected = await db.NoteRequests
+        var affected = await accountPartitions.RequestsForStudent(GetUserId())
             .Where(x => x.Id == requestId && x.BuyerId == buyerId.Value &&
                         x.LifecycleStatus == current && (x.ExpiresAt == null || x.ExpiresAt > now))
             .ExecuteUpdateAsync(setters => setters
@@ -328,7 +335,7 @@ public sealed class StudentNoteRequestsController(
         var buyerId = GetUserId();
         if (buyerId is null) return Unauthorized();
 
-        var current = await db.NoteRequests.AsNoTracking()
+        var current = await accountPartitions.RequestsForStudent(GetUserId()).AsNoTracking()
             .Where(x => x.Id == requestId && x.BuyerId == buyerId.Value &&
                         x.LifecycleStatus != NoteRequestLifecycle.Deleted)
             .Select(x => x.LifecycleStatus)
@@ -344,7 +351,7 @@ public sealed class StudentNoteRequestsController(
             current != NoteRequestLifecycle.Closed)
             return Conflict(new { message = "Bu talep silinemez." });
 
-        var affected = await db.NoteRequests
+        var affected = await accountPartitions.RequestsForStudent(GetUserId())
             .Where(x => x.Id == requestId && x.BuyerId == buyerId.Value &&
                         x.LifecycleStatus == current)
             .ExecuteUpdateAsync(setters => setters
@@ -378,7 +385,7 @@ public sealed class StudentNoteRequestsController(
         }
 
         var buyerIsActive =
-            await db.Users
+            await accountPartitions.UsersForStudent(GetUserId())
                 .AsNoTracking()
                 .AnyAsync(
                     x =>
@@ -542,7 +549,18 @@ public sealed class StudentNoteRequestsController(
                 now,
                 cancellationToken);
 
-        if (verification is null)
+        // SV03_CANONICAL_REQUEST_CREATION
+        // Academic identity is derived from the selected
+        // owned and active verification, never from client input.
+        if (verification is null ||
+            !await eligibility.HasCanonicalMatchAsync(
+                buyerId.Value,
+                new AcademicEligibilityScope(
+                    verification.UniversityId.GetValueOrDefault(),
+                    verification.AcademicUnitId.GetValueOrDefault(),
+                    verification.AcademicProgramId.GetValueOrDefault()),
+                now,
+                cancellationToken))
         {
             return StatusCode(
                 StatusCodes.Status403Forbidden,
@@ -583,6 +601,15 @@ public sealed class StudentNoteRequestsController(
             {
                 BuyerId =
                     buyerId.Value,
+
+                UniversityId =
+                    verification.UniversityId,
+
+                AcademicUnitId =
+                    verification.AcademicUnitId,
+
+                AcademicProgramId =
+                    verification.AcademicProgramId,
 
                 UniversityName =
                     verification

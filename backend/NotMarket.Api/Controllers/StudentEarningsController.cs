@@ -11,8 +11,9 @@ namespace NotMarket.Api.Controllers;
 [ApiController]
 [Route("api/student/earnings")]
 [Authorize(Policy = "StudentOnly")]
+[TypeFilter(typeof(NotMarket.Api.Services.StudentPartitionFilter))]
 public sealed class StudentEarningsController(
-    AppDbContext db)
+    NotMarket.Api.Services.AccountPartitionService accountPartitions)
     : ControllerBase
 {
     [HttpGet]
@@ -59,7 +60,7 @@ public sealed class StudentEarningsController(
         }
 
         var paidSales =
-            db.Orders
+            accountPartitions.OrdersForStudent(GetUserId())
                 .AsNoTracking()
                 .Where(
                     x =>
@@ -72,7 +73,7 @@ public sealed class StudentEarningsController(
                             PaymentStatus.Succeeded);
 
         var paidPurchases =
-            db.Orders
+            accountPartitions.OrdersForStudent(GetUserId())
                 .AsNoTracking()
                 .Where(
                     x =>
@@ -115,7 +116,7 @@ public sealed class StudentEarningsController(
             purchaseExpense;
 
         var pendingRevenue =
-            await db.Orders
+            await accountPartitions.OrdersForStudent(GetUserId())
                 .AsNoTracking()
                 .Where(
                     x =>
