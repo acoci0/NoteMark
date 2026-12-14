@@ -37,8 +37,8 @@ and WebKit.
 - Synthetic documents and isolated test accounts only.
 - Network interruption injected before API arrival.
 - Response loss tested after actual HTTP 201.
-- Recovery uses new matching records; GET does not
-  expose document hashes or canonical IDs.
+- Historical first-commit acceptance used matching records; this behavior
+  is superseded by the follow-up below.
 - Real API harness and diagnostic logs remain local.
 - Existing backend, database rules and authorization
   were not modified.
@@ -46,3 +46,31 @@ and WebKit.
   this task.
 
 Draft PR only. No merge or production deployment.
+
+## PR #28 follow-up — conservative upload outcome
+- Direct HTTP 201 with a new record ID is the only success confirmation.
+- GET refreshes the verification list; names, dates, new IDs and empty
+  lists cannot prove the outcome of a particular PDF upload.
+- Uncertain POST: retain the file/form while mounted; GET only. A tab-local,
+  account-scoped sessionStorage flag prevents a second upload after reload.
+  The file is never persisted; browser reload loses the file input.
+- Failed preflight (no POST) and explicit known API rejections allow retry.
+  Unrecognized 4xx/5xx or transport failures remain inconclusive.
+- Durable backend support needed: a per-student request/attempt ID with
+  transactional idempotency and a status endpoint tied to that exact attempt
+  (and preferably a server-verified document digest). This PR changes no API.
+- A tab/session can end; frontend-only state cannot provide cross-tab or
+  cross-session attempt correlation. An unresolved attempt may remain locked
+  within the tab until session end; matching list entries are never promoted
+  to success.
+
+## Follow-up local acceptance
+- Real local API + isolated PostgreSQL: 8/8 groups (4 per engine).
+- Same date/program different PDF from a second tab: one stored record;
+  stored hash matches the second tab's PDF, not the first tab's selection.
+- Response loss after a real HTTP 201: one row, no repeat POST, GET only.
+- Failed preflight: zero POST before explicit retry.
+- Playwright targeted: 28/28; full regression: 98/98; N2: 2/2.
+- Native Safari not tested; mobile WebKit is not Safari.
+- Existing lint/dependency and bundle warnings not addressed.
+- Draft PR only. No merge, deployment or closure of #20.

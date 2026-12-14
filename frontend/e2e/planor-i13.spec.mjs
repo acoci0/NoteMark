@@ -143,9 +143,17 @@ test('I13: committed response lost, first GET fails, status-only recovery and re
   expect(state.posts).toBe(1);expect(state.records).toHaveLength(1);
   state.failGet=false;
   await check.click();
-  await expect(page.getByText('Bu program ve belge tarihi için yeni başvuru bulundu.',{exact:true})).toBeVisible();
+  await expect(check).toBeEnabled();
+  await expect(page.locator('#i13-submission-error')).toContainText('henüz doğrulanamadı');
+  await expect(page.locator('.notmark-profile-notice--success')).toHaveCount(0);
+  expect(await page.locator(fileInput).evaluate(el=>el.files[0]?.name)).toBe(fixture.name);
+  await expect(page.locator(dateInput)).toHaveValue(date);
+  await expect(page.locator('.student-verification-card')).toContainText('İncelemede');
   expect(state.posts).toBe(1);expect(state.records).toHaveLength(1);
   await page.reload();await expect(page.locator('.student-verification-card')).toContainText('İncelemede');
+  await expect(check).toBeEnabled();
+  await expect(page.getByRole('button',{name:'Yeni üniversite ekle'})).toBeDisabled();
+  await check.click();await expect(check).toBeEnabled();expect(state.posts).toBe(1);
 });
 test('I13: pending approved rejected cards show distinct guidance after reload',async({page})=>{
   const records=[record('Pending','2026-12-01',ids[0]),record('Approved','2026-12-01',ids[1]),record('Rejected','2026-12-01',ids[2])];
@@ -156,4 +164,38 @@ test('I13: pending approved rejected cards show distinct guidance after reload',
   await expect(cards.nth(1)).toContainText('Doğrulama onaylandı');
   await expect(cards.nth(2)).toContainText('QA ret gerekçesi');
   await expect(cards.nth(2).getByRole('button',{name:'Karara İtiraz Et'})).toBeVisible();
+});
+
+// The record has the same metadata, but comes from another upload. GET cannot
+// distinguish this case from a committed POST whose response was lost.
+test('I13: same-date different-tab record never proves this PDF was sent',async({page})=>{
+  const state=await setup(page,{mode:'disconnect'});
+  const date=await validForm(page);
+  await click(page);
+  const check=page.getByRole('button',{name:'Durumu tekrar kontrol et'});
+  await expect(check).toBeEnabled();
+  state.records=[record('Pending',date,'55555555-5555-4555-8555-555555555555')];
+  const gets=state.gets;
+  await check.click();await expect(check).toBeEnabled();
+  await expect(page.locator('.student-verification-card')).toContainText('İncelemede');
+  await expect(page.locator('#i13-submission-error')).toContainText('henüz doğrulanamadı');
+  await expect(page.locator('.notmark-profile-notice--success')).toHaveCount(0);
+  await expect(page.locator(dateInput)).toHaveValue(date);
+  await expect(page.locator('#notmarket-academic-program-search')).toContainText(names[2]);
+  expect(await page.locator(fileInput).evaluate(el=>el.files[0]?.name)).toBe(fixture.name);
+  await expect(page.getByRole('button',{name:postButton,exact:true})).toHaveCount(0);
+  expect(state.posts).toBe(1);expect(state.gets).toBeGreaterThan(gets);
+  await page.reload();await expect(check).toBeEnabled();
+  await expect(page.locator('.student-verification-card')).toContainText('İncelemede');
+  expect(state.posts).toBe(1);
+});
+test('I13: definite rejection permits corrected explicit retry',async({page})=>{
+  const state=await setup(page,{mode:'invalid-file'});
+  await validForm(page);await click(page);
+  await expect(page.locator('#i13-file-error')).toContainText('PDF açılamadı');
+  expect(state.posts).toBe(1);expect(state.records).toHaveLength(0);
+  state.mode='ok';await page.locator(fileInput).setInputFiles({...fixture,name:'corrected.pdf'});
+  await click(page);
+  await expect(page.getByText('Öğrenci belgeniz incelemeye gönderildi.',{exact:true})).toBeVisible();
+  expect(state.posts).toBe(2);expect(state.records).toHaveLength(1);
 });

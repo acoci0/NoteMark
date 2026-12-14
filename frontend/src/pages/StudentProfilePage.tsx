@@ -39,13 +39,6 @@ type ApiErrorResponse = {
 };
 
 type VerificationField = "university" | "unit" | "program" | "date" | "file";
-type VerificationAttempt = {
-  universityName: string;
-  facultyName: string;
-  departmentName: string;
-  documentIssueDate: string;
-  previousIds: Set<string>;
-};
 
 const VERIFICATION_FIELDS: Record<VerificationField, string> = {
   university: "#notmarket-university-search",
@@ -55,8 +48,20 @@ const VERIFICATION_FIELDS: Record<VerificationField, string> = {
   file: 'input[name="notmarket-student-document"]',
 };
 
-const RECONCILED_NOTICE = "Bu program ve belge tarihi için yeni başvuru bulundu.";
-const UNCERTAIN_NOTICE = "Gönderimin sonucu henüz doğrulanamadı. Yeniden belge göndermeden önce durumu tekrar kontrol edin.";
+const UNCERTAIN_NOTICE = "Gönderimin sonucu henüz doğrulanamadı. Listede bir başvuru görünmesi veya görünmemesi, bu PDF'nin sonucunu kanıtlamaz. Yeniden belge göndermeden önce durumu tekrar kontrol edin.";
+
+// Only the uncertainty flag is persisted, not the PDF or form contents.
+function readPendingVerification(key: string): boolean {
+  try { return window.sessionStorage.getItem(key) === "1"; }
+  catch { return false; }
+}
+
+function isDefiniteVerificationRejection(error: unknown): boolean {
+  if (!isAxiosError<ApiErrorResponse>(error) || !error.response) return false;
+  const { status, data } = error.response;
+  return (status === 400 && (data?.code === "INVALID_DOCUMENT" || data?.code === "INVALID_DOCUMENT_DATE")) ||
+    (status === 409 && (data?.code === "DUPLICATE_DOCUMENT" || data?.code === "PENDING_VERIFICATION" || data?.code === "ACTIVE_VERIFICATION"));
+}
 
 type ActiveStudentResponse = {
   activeCount: number;
@@ -124,10 +129,11 @@ export default function StudentProfilePage() {
 
   const [submitting, setSubmitting] = useState(false);
   const submissionLock = useRef(false);
-  const [pendingAttempt, setPendingAttempt] = useState<VerificationAttempt | null>(null);
+  const pendingVerificationKey = `notmark-verification-uncertain:${student?.id ?? "unknown"}`;
+  const [pendingAttempt, setPendingAttempt] = useState(() => readPendingVerification(pendingVerificationKey));
   const [fieldError, setFieldError] = useState<{ field: VerificationField; text: string } | null>(null);
-  const [submissionError, setSubmissionError] = useState("");
-  const formLocked = submitting || pendingAttempt !== null;
+  const [submissionError, setSubmissionError] = useState(pendingAttempt ? UNCERTAIN_NOTICE : "");
+  const formLocked = submitting || pendingAttempt;
 
   const [deletingId, setDeletingId] =
     useState<string | null>(null);
@@ -138,7 +144,6 @@ export default function StudentProfilePage() {
   // NOTMARK_PROFILE_NOTICE_V2
   const successNotice =
     message === "Öğrenci belgeniz incelemeye gönderildi." ||
-    message === RECONCILED_NOTICE ||
     message === "Doğrulama başvurunuz başarıyla silindi." ||
     message === "Reddedilen doğrulama listenizden kaldırıldı.";
 
@@ -1193,32 +1198,26 @@ export default function StudentProfilePage() {
     return data;
   };
 
+  const clearPendingSubmission = () => {
+    window.sessionStorage.removeItem(pendingVerificationKey);
+    setPendingAttempt(false);
+  };
+
   const completeSubmission = (notice: string) => {
-    setPendingAttempt(null);
+    clearPendingSubmission();
     resetForm();
     setShowForm(false);
     setMessage(notice);
   };
 
-  // GET exposes snapshot names and dates, not the submitted PDF hash or canonical IDs.
-  // Only a single new matching record can resolve the on-screen uncertainty.
-  // Absence from a list is not proof that an in-flight transaction failed.
-  const reconcileSubmission = async (attempt: VerificationAttempt) => {
+  // The list exposes neither a request correlation ID nor the PDF hash.
+  // A matching row could be from another tab. GET can refresh the list but
+  // cannot determine this upload's result, even when the list is empty.
+  const reconcileSubmission = async () => {
     try {
-      const records = await readVerificationList();
-      const matches = records.filter((record) =>
-        !attempt.previousIds.has(record.id) &&
-        record.universityName === attempt.universityName &&
-        record.facultyName === attempt.facultyName &&
-        record.departmentName === attempt.departmentName &&
-        record.documentIssueDate.slice(0, 10) === attempt.documentIssueDate
-      );
-      if (matches.length === 1) {
-        completeSubmission(RECONCILED_NOTICE);
-        return;
-      }
+      await readVerificationList();
     } catch {
-      // A failed status read cannot establish whether the POST was committed.
+      // A failed read is also inconclusive.
     }
     setSubmissionError(UNCERTAIN_NOTICE);
   };
@@ -1229,7 +1228,7 @@ export default function StudentProfilePage() {
     setSubmitting(true);
     setSubmissionError("");
     try {
-      await reconcileSubmission(pendingAttempt);
+      await reconcileSubmission();
     } finally {
       submissionLock.current = false;
       setSubmitting(false);
@@ -1286,17 +1285,11 @@ export default function StudentProfilePage() {
     // is not a sufficient guard against two submit events in the same tick.
     submissionLock.current = true;
     setSubmitting(true);
-    let attempt: VerificationAttempt | null = null;
+    let postStarted = false;
     try {
       // Establish a fresh baseline. If this read fails, no POST has started.
       const previous = await readVerificationList();
-      attempt = {
-        universityName: selectedUniversity.name,
-        facultyName: selectedAcademicUnit.name,
-        departmentName: selectedAcademicProgram.name,
-        documentIssueDate,
-        previousIds: new Set(previous.map((record) => record.id)),
-      };
+      const previousIds = new Set(previous.map((record) => record.id));
       const formData = new FormData();
       formData.append("UniversityId", selectedUniversity.id);
       formData.append("AcademicUnitId", selectedAcademicUnit.id);
@@ -1304,21 +1297,25 @@ export default function StudentProfilePage() {
       formData.append("DocumentIssueDate", documentIssueDate);
       formData.append("Document", document);
 
+      // Persist before invoking POST so even a reload during transmission
+      // cannot turn an uncertain outcome into a new upload in this tab.
+      window.sessionStorage.setItem(pendingVerificationKey, "1");
+      postStarted = true;
       const response = await studentApi.post<StudentVerificationItem>("/student/verifications", formData);
       const created = response.data;
       if (response.status === 201 && typeof created?.id === "string" && created.id &&
-          !attempt.previousIds.has(created.id) && created.status === "Pending") {
+          !previousIds.has(created.id) && created.status === "Pending") {
         setItems((current) => [created, ...current.filter((record) => record.id !== created.id)]);
         completeSubmission("Öğrenci belgeniz incelemeye gönderildi.");
       } else {
-        setPendingAttempt(attempt);
-        await reconcileSubmission(attempt);
+        setPendingAttempt(true);
+        await reconcileSubmission();
       }
     } catch (error: unknown) {
-      if (!attempt) {
+      if (!postStarted) {
         setSubmissionError("Başvuru durumu alınamadı. Belgeniz gönderilmedi. Bağlantınızı kontrol edip tekrar deneyin.");
-      } else if (isAxiosError<ApiErrorResponse>(error) && error.response &&
-          error.response.status >= 400 && error.response.status < 500 && error.response.status !== 408) {
+      } else if (isDefiniteVerificationRejection(error) && isAxiosError<ApiErrorResponse>(error) && error.response) {
+        clearPendingSubmission();
         const code = error.response.data?.code;
         const text = getErrorMessage(error, "Belge gönderilemedi. Bilgileri kontrol edip tekrar deneyin.");
         if (code === "INVALID_DOCUMENT") {
@@ -1334,8 +1331,8 @@ export default function StudentProfilePage() {
       } else {
         // Timeout, lost response, 5xx or other ambiguous transport outcome.
         // Never retry the POST automatically, even if GET returns an empty list.
-        setPendingAttempt(attempt);
-        await reconcileSubmission(attempt);
+        setPendingAttempt(true);
+        await reconcileSubmission();
       }
     } finally {
       submissionLock.current = false;
@@ -2157,6 +2154,18 @@ export default function StudentProfilePage() {
               : "Yeni üniversite ekle"}
           </button>
         </div>
+
+        {!showForm && pendingAttempt && (
+          <div className="student-verification-form" aria-busy={submitting}>
+            <p id="i13-submission-error" role="alert" className="nm-feedback nm-feedback--error">
+              {submissionError || UNCERTAIN_NOTICE}
+            </p>
+            <p>Sayfa yenilendiği için seçili dosya artık tarayıcıda bulunmuyor. Başvuru listenizi kontrol edebilirsiniz.</p>
+            <button type="button" className="primary-button nm-action nm-action--green" disabled={submitting} onClick={() => void checkSubmissionStatus()}>
+              {submitting ? "Durum kontrol ediliyor…" : "Durumu tekrar kontrol et"}
+            </button>
+          </div>
+        )}
 
         {showForm && (
           <form
