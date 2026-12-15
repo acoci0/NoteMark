@@ -8,6 +8,16 @@ public sealed class NoteRequest
 
     public Guid BuyerId { get; set; }
 
+    // Nullable during the controlled legacy-data transition.
+    // A complete canonical scope is required by the new
+    // authorization flow after migration and integration.
+
+    public Guid? UniversityId { get; set; }
+
+    public Guid? AcademicUnitId { get; set; }
+
+    public Guid? AcademicProgramId { get; set; }
+
     [MaxLength(180)]
     public required string UniversityName { get; set; }
 

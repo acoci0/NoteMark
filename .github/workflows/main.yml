@@ -8,6 +8,8 @@ on:
     branches:
       - main
       - 'fix/notmark-file-e3-k1-20261207-181003-30347'
+      - 'fix/eg-01-student-verification-20261210-162814'
+      - 'feature/sv-02-central-authorization-20261210-195715'
 
 jobs:
   backend:
@@ -45,6 +47,21 @@ jobs:
           backend/NotMarket.Api/NotMarket.Api.csproj
           --configuration Release
           --no-restore
+
+      - name: EG-01 InMemory regression
+        run: >-
+          dotnet run
+          --project tests/StudentVerification.Regression/StudentVerification.Regression.csproj
+          --configuration Release
+
+      - name: EG-01 PostgreSQL regression
+        env:
+          NOTMARK_EG01_POSTGRES: 'Host=127.0.0.1;Port=55432;Database=postgres;Username=postgres;Password=notmark-ci-local-only'
+        run: >-
+          dotnet run
+          --project tests/StudentVerification.Regression/StudentVerification.Regression.csproj
+          --configuration Release
+          --no-build
 
       - name: PostgreSQL test istemcisi
         run: command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)

@@ -12,8 +12,10 @@ namespace NotMarket.Api.Controllers;
 [ApiController]
 [Route("api/student/complaints")]
 [Authorize(Policy = "StudentOnly")]
+[TypeFilter(typeof(NotMarket.Api.Services.StudentPartitionFilter))]
 public sealed class StudentComplaintsController(
     AppDbContext db,
+    NotMarket.Api.Services.AccountPartitionService accountPartitions,
     IAuditService auditService)
     : ControllerBase
 {
@@ -39,7 +41,7 @@ public sealed class StudentComplaintsController(
         }
 
         var order =
-            await db.Orders
+            await accountPartitions.OrdersForStudent(GetUserId())
                 .AsNoTracking()
                 .Include(
                     x => x.Payment)
@@ -180,7 +182,7 @@ public sealed class StudentComplaintsController(
                 }
 
                 var exists =
-                    await db.StudentVerifications
+                    await accountPartitions.VerificationsForStudent(GetUserId())
                         .AsNoTracking()
                         .AnyAsync(
                             x =>
@@ -236,7 +238,7 @@ public sealed class StudentComplaintsController(
                 }
 
                 var exists =
-                    await db.NoteSubmissions
+                    await accountPartitions.SubmissionsForStudent(GetUserId())
                         .AsNoTracking()
                         .AnyAsync(
                             x =>
@@ -281,7 +283,7 @@ public sealed class StudentComplaintsController(
                 }
 
                 var order =
-                    await db.Orders
+                    await accountPartitions.OrdersForStudent(GetUserId())
                         .AsNoTracking()
                         .Include(
                             x => x.Payment)
@@ -384,7 +386,7 @@ public sealed class StudentComplaintsController(
             relatedEntityId is not null)
         {
             var duplicateExists =
-                await db.Complaints
+                await accountPartitions.ComplaintsForStudent(GetUserId())
                     .AsNoTracking()
                     .AnyAsync(
                         x =>
@@ -499,7 +501,7 @@ public sealed class StudentComplaintsController(
         }
 
         var complaints =
-            await db.Complaints
+            await accountPartitions.ComplaintsForStudent(GetUserId())
                 .AsNoTracking()
                 .Where(
                     x =>

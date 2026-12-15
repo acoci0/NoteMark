@@ -33,9 +33,9 @@ public sealed class StudentVerificationUploadRequest
     public string DepartmentName { get; init; } =
         string.Empty;
 
-    public required string DocumentIssueDate { get; init; }
+    public string? DocumentIssueDate { get; init; }
 
-    public required IFormFile Document { get; init; }
+    public IFormFile? Document { get; init; }
 }
 
 public sealed record StudentVerificationCreatedResponse(

@@ -18,7 +18,8 @@ namespace NotMarket.Api.Controllers;
 public sealed class StudentVerificationsController(
     AppDbContext db,
     IVerificationDocumentStorage storage,
-    ILogger<StudentVerificationsController> logger)
+    ILogger<StudentVerificationsController> logger,
+    VerificationClock verificationClock)
     : ControllerBase
 {
     private const long MaxFileSize =
@@ -359,6 +360,7 @@ public sealed class StudentVerificationsController(
         {
             return BadRequest(new
             {
+                code = "INVALID_DOCUMENT",
                 message =
                     "Öğrenci belgesi dosyası boş olamaz."
             });
@@ -375,6 +377,7 @@ public sealed class StudentVerificationsController(
         {
             return BadRequest(new
             {
+                code = "INVALID_DOCUMENT",
                 message =
                     "Öğrenci belgesi en fazla 10 MB olabilir."
             });
@@ -393,6 +396,7 @@ public sealed class StudentVerificationsController(
         {
             return BadRequest(new
             {
+                code = "INVALID_DOCUMENT",
                 message =
                     "Öğrenci belgesi PDF formatında olmalıdır."
             });
@@ -412,6 +416,7 @@ public sealed class StudentVerificationsController(
         {
             return BadRequest(new
             {
+                code = "INVALID_DOCUMENT",
                 message =
                     "PDF açılamadı. Geçerli, şifresiz bir PDF yükleyin."
             });
@@ -432,14 +437,16 @@ public sealed class StudentVerificationsController(
         {
             return BadRequest(new
             {
+                code = "INVALID_DOCUMENT_DATE",
                 message =
                     "Belge tarihi yyyy-MM-dd formatında olmalıdır."
             });
         }
 
+        var now = verificationClock.UtcNow;
+
         var today =
-            DateOnly.FromDateTime(
-                DateTime.UtcNow);
+            verificationClock.GetIstanbulDate(now);
 
         /*
          * Belge tarihi gelecekte olamaz.
@@ -448,6 +455,7 @@ public sealed class StudentVerificationsController(
         {
             return BadRequest(new
             {
+                code = "INVALID_DOCUMENT_DATE",
                 message =
                     "Belge tarihi gelecekte olamaz."
             });
@@ -464,6 +472,7 @@ public sealed class StudentVerificationsController(
         {
             return BadRequest(new
             {
+                code = "INVALID_DOCUMENT_DATE",
                 message =
                     "Öğrenci belgesi son 30 gün içinde alınmış olmalıdır."
             });
@@ -482,6 +491,27 @@ public sealed class StudentVerificationsController(
          * Aynı PDF daha önce herhangi bir
          * doğrulamada kullanılmış mı?
          */
+        // PostgreSQL transaction-scoped locks coordinate every API process.
+        // Lock the student first, then the global document hash, using separate
+        // advisory-lock namespaces. Collisions only serialize unrelated uploads.
+        // ReadCommitted ensures waiting transactions see the committed winner.
+        // The InMemory regression provider intentionally has no SQL locks.
+        await using var transaction = db.Database.IsNpgsql()
+            ? await db.Database.BeginTransactionAsync(
+                System.Data.IsolationLevel.ReadCommitted, cancellationToken)
+            : null;
+
+        if (transaction is not null)
+        {
+            var studentLockKey = userId.Value.ToString("D");
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(730301, hashtext({studentLockKey}))",
+                cancellationToken);
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(730302, hashtext({documentHash}))",
+                cancellationToken);
+        }
+
         var documentAlreadyExists =
             await db.StudentVerifications
                 .AsNoTracking()
@@ -495,6 +525,7 @@ public sealed class StudentVerificationsController(
         {
             return Conflict(new
             {
+                code = "DUPLICATE_DOCUMENT",
                 message =
                     "Bu öğrenci belgesi daha önce sisteme yüklenmiş."
             });
@@ -561,6 +592,7 @@ public sealed class StudentVerificationsController(
         {
             return Conflict(new
             {
+                code = "PENDING_VERIFICATION",
                 message =
                     "Bu üniversite, akademik birim ve bölüm/program için zaten bekleyen bir doğrulamanız var."
             });
@@ -570,9 +602,6 @@ public sealed class StudentVerificationsController(
          * Aynı canonical akademik alan için halen
          * aktif Approved doğrulama var mı?
          */
-        var now =
-            DateTimeOffset.UtcNow;
-
         var activeVerificationExists =
             await db.StudentVerifications
                 .AsNoTracking()
@@ -632,6 +661,7 @@ public sealed class StudentVerificationsController(
         {
             return Conflict(new
             {
+                code = "ACTIVE_VERIFICATION",
                 message =
                     "Bu üniversite, akademik birim ve bölüm/program için zaten aktif bir öğrenci doğrulamanız bulunuyor."
             });
@@ -701,7 +731,7 @@ public sealed class StudentVerificationsController(
             await db.SaveChangesAsync(
                 cancellationToken);
         }
-        catch
+        catch (Exception exception)
         {
             /*
              * Veritabanına kayıt işlemi başarısız
@@ -722,8 +752,29 @@ public sealed class StudentVerificationsController(
                     relativePath);
             }
 
+            // Keep the existing global unique index as a second line of defense
+            // (including writes from an older application instance).
+            if (exception is DbUpdateException
+                {
+                    InnerException: Npgsql.PostgresException
+                    {
+                        SqlState: Npgsql.PostgresErrorCodes.UniqueViolation,
+                        ConstraintName: "IX_StudentVerifications_DocumentHash"
+                    }
+                })
+            {
+                return Conflict(new
+                {
+                    code = "DUPLICATE_DOCUMENT",
+                    message = "Bu öğrenci belgesi daha önce sisteme yüklenmiş."
+                });
+            }
+
             throw;
         }
+
+        if (transaction is not null)
+            await transaction.CommitAsync(cancellationToken);
 
         /*
          * Oluşturulan doğrulama kaydını
