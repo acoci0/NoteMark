@@ -22,6 +22,7 @@ import {
 import { Link } from "react-router-dom";
 
 import studentApi from "../api/studentClient";
+import { formatRequestDeadline } from "../utils/formatRequestDeadline";
 import { REQUEST_PRIORITY_OPTIONS, NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
 import LessonDateRangePicker from "../components/LessonDateRangePicker";
 
@@ -463,7 +464,7 @@ export default function StudentNoteRequestPage() {
             </span>
             {createdRequest.expiresAt && (
               <p className="note-request-success__expiry">Yayından kalkış: <time dateTime={createdRequest.expiresAt}>
-                {new Intl.DateTimeFormat("tr-TR", { dateStyle: "long", timeStyle: "short" }).format(new Date(createdRequest.expiresAt))}
+                {formatRequestDeadline(createdRequest.expiresAt)}
               </time></p>
             )}
             <div className="note-request-success__actions">

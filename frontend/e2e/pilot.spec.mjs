@@ -294,6 +294,7 @@ test('E2: başka talebe geçince önceki dosya aktarılmaz', async ({ page }) =>
   await page.locator('.marketplace-upload-modal input[type=file]').setInputFiles({
     name: 'birinci-talep.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF'),
   });
+  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Vazgeç' }).click();
   await page.getByRole('button', { name: 'Not Gönder' }).nth(1).click();
   await expect(page.locator('.marketplace-upload-modal input[type=file]')).toHaveValue('');

@@ -1816,6 +1816,10 @@ def run():
                 peer.terminate()
                 peer.wait(timeout=10)
             print('SV-03 HARDENING HTTP: 3/3 PASSED',flush=True)
+            if os.environ.get('NOTMARK_QA_ACCEPTANCE_D3_G1') == '1':
+                from acceptance_d3_g1 import verify_d3_g1
+                verify_d3_g1(api, sql, request_path, buyer, seller, verification, canonical_program, real_seller_id)
+
         finally:
             for proc in workers:
                 if proc.poll() is None:

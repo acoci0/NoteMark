@@ -28,6 +28,7 @@ import {
 } from "axios";
 
 import studentApi from "../api/studentClient";
+import { formatRequestDeadline } from "../utils/formatRequestDeadline";
 import { NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
 import StudentRequestProgressPanel from "../components/StudentRequestProgress";
 import { playStudentVerificationGenie } from "../utils/studentVerificationGenie";
@@ -650,7 +651,7 @@ export default function StudentNoteRequestsPage({
 
                 <div className="student-request-card__academic">
                   <NoteRequestPriorityBadge priority={request.priority} />
-                  {request.expiresAt && <span>Son gün: {new Intl.DateTimeFormat("tr-TR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(request.expiresAt))}</span>}
+                  {request.expiresAt && <span>Son gün: <time dateTime={request.expiresAt}>{formatRequestDeadline(request.expiresAt)}</time></span>}
                   <span>
                     <GraduationCap size={14} />
                     {request.universityName}
