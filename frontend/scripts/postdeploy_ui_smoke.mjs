@@ -15,16 +15,9 @@ import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const LOCAL = process.argv[2] === '--local';
-const TARGET = process.argv[2];
-if (!LOCAL && (!TARGET || !/^https:\/\/[^/]+/.test(TARGET))) {
-  throw new Error('Usage: npm run smoke:routes -- (--local | https://frontend.example.com)');
-}
-if (LOCAL && process.argv.length !== 3) {
-  throw new Error('--local does not accept a second argument');
-}
 
 const APP_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const fixtureVerification = {
@@ -141,8 +134,20 @@ async function verifyAssets(page) {
   });
 }
 
-async function verifyRoute(browser, base, route) {
-  const attempts = LOCAL ? 1 : 6; // permit deployment propagation, not local errors
+export function assertFinalUrl(actual, base, route, screen) {
+  const expected = new URL(screen === 'login-gate' ? '/login?role=student' : route.path, base);
+  if (new URL(actual).href !== expected.href) {
+    throw new Error(`${route.path}: unexpected final URL; expected ${expected.href}, got ${actual}`);
+  }
+}
+
+export async function verifyRoute(browser, base, route, {
+  local = false,
+  attempts = local ? 1 : 6,
+  retryDelayMs = 9_000,
+  headingTimeoutMs = 15_000,
+} = {}) {
+  // Production keeps six attempts; tests may shorten delay without changing the checks.
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const page = await browser.newPage();
@@ -155,7 +160,7 @@ async function verifyRoute(browser, base, route) {
     });
     page.on('pageerror', error => runtimeErrors.push(error.message));
     try {
-      if (LOCAL) await addLocalFixture(page, new URL(base).origin);
+      if (local) await addLocalFixture(page, new URL(base).origin);
       const response = await page.goto(`${base}${route.path}`, {
         waitUntil: 'domcontentloaded', timeout: 30_000,
       });
@@ -164,17 +169,18 @@ async function verifyRoute(browser, base, route) {
       const heading = page.getByRole('heading', { level: 1, name: route.heading, exact: true });
       let screen = 'target';
       try {
-        await heading.waitFor({ state: 'visible', timeout: 15_000 });
+        await heading.waitFor({ state: 'visible', timeout: headingTimeoutMs });
       } catch (error) {
-        if (LOCAL) throw error; // never accept login as a passing protected route in local mode
+        if (local) throw error; // never accept login as a passing protected route in local mode
         // Live/prod URLs may require authentication: check the actual sign-in form,
         // not simply a generic body substring. This is access-gate verification.
-        if (!new URL(page.url()).pathname.startsWith('/login')) throw error;
+        assertFinalUrl(page.url(), base, route, 'login-gate');
         await page.getByRole('button', { name: 'Giriş Yap', exact: true }).waitFor({ state: 'visible', timeout: 8_000 });
         await page.locator('input[type="email"]').waitFor({ state: 'visible', timeout: 8_000 });
         screen = 'login-gate';
       }
-      if (LOCAL) {
+      assertFinalUrl(page.url(), base, route, screen);
+      if (local) {
         if (route.path.endsWith('/marketplace')) {
           await page.getByRole('heading', { name: 'Smoke Analiz', exact: true }).waitFor({ state: 'visible' });
         } else {
@@ -184,6 +190,7 @@ async function verifyRoute(browser, base, route) {
       const assets = await verifyAssets(page);
       if (badAssets.length) throw new Error(`Asset HTTP errors: ${badAssets.join(', ')}`);
       if (runtimeErrors.length) throw new Error(`Runtime errors: ${runtimeErrors.join(', ')}`);
+      assertFinalUrl(page.url(), base, route, screen);
       console.log(`PASS ${route.path}: HTTP 200, ${screen} DOM, JS=${assets.js} CSS=${assets.css}`);
       return;
     } catch (error) {
@@ -192,19 +199,25 @@ async function verifyRoute(browser, base, route) {
     } finally {
       await page.close();
     }
-    if (attempt < attempts) await sleep(9_000);
+    if (attempt < attempts) await sleep(retryDelayMs);
   }
   throw new Error(`${route.path}: ${lastError?.message ?? 'unknown route error'}`);
 }
 
 async function main() {
+  const LOCAL = process.argv[2] === '--local';
+  const TARGET = process.argv[2];
+  if (!LOCAL && (!TARGET || !/^https:\/\/[^/]+/.test(TARGET))) {
+    throw new Error('Usage: npm run smoke:routes -- (--local | https://frontend.example.com)');
+  }
+  if (LOCAL && process.argv.length !== 3) throw new Error('--local does not accept a second argument');
   let preview;
   let browser;
   try {
     preview = LOCAL ? await startLocalPreview() : null;
     const base = (preview?.base ?? TARGET).replace(/\/+$/, '');
     browser = await chromium.launch({ headless: true });
-    for (const route of routes) await verifyRoute(browser, base, route);
+    for (const route of routes) await verifyRoute(browser, base, route, { local: LOCAL });
     console.log(`N2 Chromium smoke PASS: ${routes.length}/${routes.length} routes (${LOCAL ? 'local preview' : 'remote access-gate check'})`);
   } finally {
     await browser?.close();
@@ -212,4 +225,6 @@ async function main() {
   }
 }
 
-await main().catch(error => { console.error(`N2 smoke FAIL: ${error.stack ?? error}`); process.exitCode = 1; });
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await main().catch(error => { console.error(`N2 smoke FAIL: ${error.stack ?? error}`); process.exitCode = 1; });
+}

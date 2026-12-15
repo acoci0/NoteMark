@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import {
   LayoutGrid,
   CheckCircle2,
@@ -23,6 +24,7 @@ import {
 } from "axios";
 
 import studentApi from "../api/studentClient";
+import { formatRequestDeadline } from "../utils/formatRequestDeadline";
 import { useStudentAuth } from "../auth/StudentAuthContext";
 import { REQUEST_PRIORITY_OPTIONS, NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
 
@@ -217,6 +219,7 @@ export default function StudentMarketplacePage() {
 
   const closeUpload = () => {
     if (uploadAbortRef.current) return;
+    if (pdfFile && !window.confirm("Seçili PDF ve not başlığı silinsin mi?")) return;
     setSelectedRequest(null);
     setPendingAttempt(null);
     setTitle("");
@@ -433,7 +436,7 @@ export default function StudentMarketplacePage() {
                     {request.expiresAt && <span className="marketplace-listing__deadline">
                       <CalendarDays size={14} aria-hidden="true" />
                       <time dateTime={request.expiresAt}>
-                        Son gün: {new Date(request.expiresAt).toLocaleDateString("tr-TR", { day: "numeric", month: "short" })}
+                        Son gün: {formatRequestDeadline(request.expiresAt)}
                       </time>
                     </span>}
                   </div>
@@ -463,7 +466,7 @@ export default function StudentMarketplacePage() {
         </section>
       )}
 
-      {selectedRequest && (
+      {selectedRequest && createPortal(
         <div
           className="marketplace-modal-backdrop"
           role="presentation"
@@ -663,7 +666,8 @@ export default function StudentMarketplacePage() {
               )}
             </div>
           </form>
-        </div>
+        </div>,
+        document.querySelector(".student-app-shell") ?? document.body
       )}
     </div>
   );
