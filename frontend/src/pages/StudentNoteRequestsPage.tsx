@@ -751,7 +751,9 @@ export default function StudentNoteRequestsPage({
                           ? "Beklemeye alınıyor..."
                           : "Beklemeye Al"}
                       </button>
-                      <small className="notmark-pause-expiry-hint">Beklemede de yayın süresi işlemeye devam eder.</small>
+                      {request.expiresAt && (
+                        <small className="notmark-pause-expiry-hint">Beklemede de yayın süresi işlemeye devam eder.</small>
+                      )}
 
                       <button
                         type="button"
