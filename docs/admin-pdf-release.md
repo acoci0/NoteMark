@@ -39,6 +39,10 @@ Yönetici ön yüzü yeni sözleşmeye bağlanıp birlikte test edilmeden yayın
 - Kesinti/kurtarma sırasında geçici satırlar sahipli işlem kayıtlarıdır.
   Uzun süre bekleyen yayın sayısı/boyutu ve depolama hataları izlenmelidir.
   Cache, eski PDF veya geçici satırlar topluca silinmemelidir.
+- Deneme ve geçici yayın tabloları yalnızca backend içindir. RLS etkindir;
+  istemci rolleri için politika veya tablo yetkisi yoktur. Yapılandırmada
+  backend bağlantısının tabloya sahip olan veritabanı rolünü kullandığını
+  doğrulayın; istemci rollerine PDF üretim tabloları için yetki vermeyin.
 - Yükseltme öncesinde eski PDF çalışanlarını durdurun. Yeni ve eski çalışanları
   aynı kuyruğa bağlamayın. Şema eklemelidir; geri dönüşte tablo veya yeni alanları
   kaldırmayın. Önce yazı trafiğini durdurun, yeni çalışanlarla kuyruk/işletme

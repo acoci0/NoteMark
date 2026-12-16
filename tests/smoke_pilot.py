@@ -1210,6 +1210,9 @@ def run():
                 assert attempt_state(key)['attemptStatus'] == 'unknown'
                 assert key_count(key) == 0
 
+                assert sql("""SELECT count(*) FROM pg_class
+                    WHERE relname IN ('NotePdfGenerationAttempts','NotePdfPublications')
+                      AND relrowsecurity AND relnamespace='public'::regnamespace""") == '2'
                 print('PASS AD-PDF-01: unknown query creates no job')
 
                 first = retry(key)
