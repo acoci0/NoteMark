@@ -155,7 +155,21 @@ export function useAdminPdfAttempt(id: string | undefined, adminId: string | und
     }
   }
 
+  function isCurrentAdmin() {
+    try {
+      const raw = localStorage.getItem("notmarket_admin_profile");
+      return Boolean(adminId && raw && JSON.parse(raw)?.id === adminId &&
+        localStorage.getItem("notmarket_admin_token"));
+    } catch {
+      return false;
+    }
+  }
+
   async function post(entry: Pending) {
+    if (!isCurrentAdmin()) {
+      unknown("Yönetici oturumu değişti. Bu işlem yeniden gönderilmedi.");
+      return;
+    }
     try {
       const op = entry.op;
       const isApproval = op.type === "approve";
@@ -169,10 +183,17 @@ export function useAdminPdfAttempt(id: string | undefined, adminId: string | und
       await applyReceipt(data, entry);
     } catch (error) {
       const response = isAxiosError<Receipt>(error) ? error.response : undefined;
-      if (response?.status === 409 && response.data?.errorCode === "active_attempt_exists") {
-        await applyReceipt(response.data, entry);
-      } else if (response?.status === 409 && response.data?.errorCode === "idempotency_payload_mismatch") {
+      if (response?.status === 409 && response.data?.errorCode === "idempotency_payload_mismatch") {
         unknown("İşlemin içeriği ilk istekle eşleşmiyor. Yeni istek göndermeden önce destek alın.");
+      } else if (response?.status === 409 && isOwn(response.data, entry) && response.data.attemptStatus === "failed") {
+        // The retry API returns the exact persisted failed attempt or active conflict.
+        await applyReceipt(response.data, entry);
+      } else if (response?.status === 400 ||
+          (response?.status === 409 && entry.op.type === "approve" && !response.data?.errorCode)) {
+        // These responses are returned before initial approval enqueues anything.
+        clear(entry);
+        setFeedback({ kind: "failed", message: "Sunucu isteği kabul etmedi. Notun güncel durumunu ve bilgileri kontrol edin." });
+        await refreshNote();
       } else {
         unknown();
       }
@@ -180,7 +201,7 @@ export function useAdminPdfAttempt(id: string | undefined, adminId: string | und
   }
 
   async function exclusive(action: () => Promise<boolean>) {
-    if (!id || !adminId || inProgress.current) return false;
+    if (!id || !isCurrentAdmin() || inProgress.current) return false;
     if (!navigator.locks) {
       unknown("Güvenli PDF işlemleri için güncel bir tarayıcı kullanın.");
       return false;

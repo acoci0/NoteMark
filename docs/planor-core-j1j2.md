@@ -1,15 +1,27 @@
-# NotMark — J1J2 çekirdek görev paketi
+# NotMark — Yönetici PDF işlem kabulü (J1–J2)
 
-**Kaynak:** NotMark-Gorev-Analizi.pdf, 7–13 Aralık 2026, J=sayfa 14; I=sayfa 13; K=sayfa 15.
+Bu ön yüz paketi (#19) öğrenci PDF akışını değiştirmez. Sunucu sözleşmesi için
+ayrı yönetici backend paketi #35 ve onun `docs/admin-pdf-release.md` dosyası geçerlidir.
 
-## Değişiklik
-PDF istek kabulü, üretim sürüyor, yeni dosya hazır, hata ve ağ belirsizliği ayrıştırıldı. Ham PDF hata içeriği artık özet ekrana basılmıyor.
+## Davranış
+- İlk onay ve yeniden üretim, gönderimden önce yönetici/not kapsamında
+  saklanan bir işlem anahtarı kullanır. Uygun sunucu desteği doğrulanmadan
+  yazma isteği gönderilmez.
+- Kaybolan yanıt otomatik tekrar yaratmaz. Durum okunur; sunucu açıkça
+  güvenli tekrarı destekliyorsa kullanıcı aynı anahtar ve içerikle devam
+  edebilir. Sayfa yenilemesi anahtarı değiştirmez.
+- Onay ve PDF üretimi ayrı gösterilir. Yalnızca eşleşen denemenin tamamlanması
+  yeni PDF olarak sunulur; eski belgenin varlığı kanıt sayılmaz.
+- Başka bir üretimle çakışma, ikinci üretim başlatmadan salt okunur aktif
+  deneme kimliğiyle izlenir. Başka işlemin anahtarı kullanılmaz. Önceki PDF
+  erişimi başarısız yeniden üretimde ayrı kalır; ham hata metni gösterilmez.
 
-## Bağımlılık
-PR #14 güncel da2c144 tabanlı ayrı Draft PR; backend API /admin/notes/{id} ve retry-pdf-generation değişmiyor.
-
-## Kabul sınırı
-- Tarayıcı testleri yalnız sentetik/route-intercepted API verileri kullanır.
-- Gerçek staging PDF kesintisi ve sunucudan yanıt kaybı senaryoları PR #14 yayın kriteri olarak ayrıca açıktır.
-- PR için kod inceleme, lint/build, Chromium/WebKit regresyonları ve GitHub CI sonucunun ayrı ayrı kaydı gerekir.
-- Merge / canlı deploy kullanıcı onayı olmadan yapılmaz.
+## Kabul ve yayın sırası
+- `npm run lint`, `npm run build` ve Playwright Chromium/WebKit regresyonları.
+- Sentetik #35 API/PostgreSQL ortamında iki tarayıcıda ayrı veri setleri kullanarak
+  `frontend/scripts/acceptance_admin_pdf.mjs` ile birleşik kabul. Bu betik
+  yalnızca 127.0.0.1 üzerindeki QA API'sini ve geçici sentetik yönetici hesabını
+  kabul eder. Canlı uç nokta, gerçek kayıtlar veya production anahtarları
+  kullanılmaz.
+- Önce #35 backend, şema ve işçi geçiş/geri dönüş planı doğrulanarak yayımlanır.
+  Yeni sözleşme doğrulanmadan #19 canlıya verilmez. Yayın ayrı onay kapsamındadır.

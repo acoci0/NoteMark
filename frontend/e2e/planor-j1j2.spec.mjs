@@ -208,3 +208,14 @@ test('raw compiler paths, URLs and unexpected errors are not shown',async({page}
   await expect(page.locator('body')).not.toContainText('internal.example.test');
   await expect(page.locator('body')).not.toContainText('/tmp/internal.pdf');
 });
+
+test('definitive rejection unlocks without ever claiming success',async({page})=>{
+  const e=await setup(page,{
+    post:(_route,reply,key)=>reply(receipt(key,'failed',{errorCode:'invalid_status'}),409),
+  });
+  await retry(page).click();
+  await expect(feedback(page,'failed')).toBeVisible();
+  await expect(feedback(page,'completed')).toHaveCount(0);
+  await expect(retry(page)).toBeEnabled();
+  expect(e.posts).toHaveLength(1);
+});
