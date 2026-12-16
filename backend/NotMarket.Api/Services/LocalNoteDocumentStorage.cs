@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace NotMarket.Api.Services;
 
 public sealed class LocalNoteDocumentStorage(
@@ -26,37 +28,34 @@ public sealed class LocalNoteDocumentStorage(
     }
 
     public async Task<string> SaveGeneratedAsync(
-        Guid noteSubmissionId,
-        Stream content,
-        CancellationToken cancellationToken)
+        string relativePath, Stream content, CancellationToken cancellationToken)
     {
-        var directory =
-            Path.Combine(
-                _rootPath,
-                "generated",
-                noteSubmissionId.ToString());
+        if (!TryResolvePath(relativePath, out var fullPath))
+            throw new ArgumentException("Geçersiz dosya yolu.", nameof(relativePath));
 
-        Directory.CreateDirectory(
-            directory);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        // While this object is incomplete the durable staging row, not the
+        // public submission, owns it. Only one writer opens this exact path;
+        // retries never truncate a byte-identical, already published object.
+        if (!content.CanSeek)
+            throw new ArgumentException("Generated PDF staging must be seekable.", nameof(content));
+        content.Position = 0;
+        await using var target = new FileStream(fullPath, FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None, 81920, useAsync: true);
+        if (target.Length == content.Length)
+        {
+            var stagedHash = await SHA256.HashDataAsync(content, cancellationToken);
+            var savedHash = await SHA256.HashDataAsync(target, cancellationToken);
+            if (CryptographicOperations.FixedTimeEquals(stagedHash, savedHash))
+                return relativePath;
+        }
 
-        var fileName =
-            $"{Guid.NewGuid():N}.pdf";
-
-        var fullPath =
-            Path.Combine(
-                directory,
-                fileName);
-
-        await using var target =
-            CreateWriteStream(
-                fullPath);
-
-        await content.CopyToAsync(
-            target,
-            cancellationToken);
-
-        return ToRelativePath(
-            fullPath);
+        content.Position = 0;
+        target.Position = 0;
+        target.SetLength(0);
+        await content.CopyToAsync(target, cancellationToken);
+        target.Flush(flushToDisk: true);
+        return relativePath;
     }
 
     public Task<Stream?> OpenReadAsync(
@@ -120,18 +119,6 @@ public sealed class LocalNoteDocumentStorage(
         }
 
         return Task.CompletedTask;
-    }
-
-    private static FileStream CreateWriteStream(
-        string fullPath)
-    {
-        return new FileStream(
-            fullPath,
-            FileMode.CreateNew,
-            FileAccess.Write,
-            FileShare.None,
-            81920,
-            useAsync: true);
     }
 
     private string ToRelativePath(

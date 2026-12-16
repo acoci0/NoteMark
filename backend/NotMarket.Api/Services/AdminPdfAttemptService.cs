@@ -45,6 +45,9 @@ public sealed class AdminPdfAttemptService(AppDbContext db)
                   && x.IdempotencyKey == key,
                 ct);
 
+        if (existing?.ApprovalPayloadHash is not null)
+            return new("idempotency_mismatch", null);
+
         if (existing is not null)
             return new(
                 existing.ErrorCode switch
@@ -72,7 +75,8 @@ public sealed class AdminPdfAttemptService(AppDbContext db)
                 Status = PdfGenerationAttemptStatus.Failed,
                 CreatedAt = DateTimeOffset.UtcNow,
                 CompletedAt = DateTimeOffset.UtcNow,
-                ErrorCode = "active_attempt_exists"
+                ErrorCode = "active_attempt_exists",
+                ConflictingAttemptId = active.Id
             };
 
             db.NotePdfGenerationAttempts.Add(rejected);

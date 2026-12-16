@@ -1120,8 +1120,32 @@ def run():
                 FROM "NoteSubmissions" WHERE "Id"=:'id'::uuid""",id=note['id'])=='true'
             print('PASS: abrupt worker loss; surviving peer recovered once and saved one review')
             if fixture_mode: fail_marker.touch()
-            api('/api/admin/notes/'+note['id']+'/decision',
-                dict(approve=True,reviewNote='QA',salePrice=rq['suggestedMinPrice']),admin)
+            decision_route = '/api/admin/notes/'+note['id']+'/decision'
+            decision_data = dict(approve=True,reviewNote='QA',salePrice=rq['suggestedMinPrice'])
+            decision_test = os.environ.get("NOTMARK_QA_ADMIN_PDF") == "1"
+            approval_key = str(uuid.uuid4())
+            approval_headers = {'Idempotency-Key': approval_key} if decision_test else None
+            first_approval = api(decision_route, decision_data, admin, headers=approval_headers)
+            if decision_test:
+                assert first_approval['approvalStatus'] == 'approved'
+                attempt_path = decision_route.rsplit('/',1)[0]+'/pdf-generation-attempts/'
+                seen = api(attempt_path+approval_key, token=admin)
+                assert seen['attemptId'] == first_approval['attemptId']
+                assert seen['approvalStatus'] == 'approved'
+                replay = api(decision_route, decision_data, admin, headers=approval_headers)
+                assert replay['attemptId'] == seen['attemptId'] and replay['approvalStatus'] == 'approved'
+                mismatch = api(decision_route, dict(decision_data, reviewNote='Different synthetic input'),
+                    admin, headers=approval_headers, ok=(409,))
+                assert mismatch['errorCode'] == 'idempotency_payload_mismatch'
+                wrong_operation = api(decision_route.rsplit('/',1)[0]+'/retry-pdf-generation', {},
+                    admin, headers=approval_headers, ok=(409,))
+                assert wrong_operation['errorCode'] == 'idempotency_payload_mismatch'
+                assert sql('SELECT count(*) FROM "AuditLogs" WHERE "Action"=\'NOTE_PDF_GENERATION_REQUESTED\' '
+                    'AND "EntityId"=:\'id\'', id=note['id']) == '1'
+                assert sql('SELECT count(*) FROM "NotePdfGenerationAttempts" WHERE '
+                    '"SubmissionId"=:\'id\'::uuid AND "IdempotencyKey"=:\'key\'::uuid',
+                    id=note['id'], key=approval_key) == '1'
+                print('PASS AD-PDF-10: first approval tied to client key with one attempt and one audit event')
             if fixture_mode:
                 wait_for(lambda: api(detail,token=seller)['status']=='PdfGenerationFailed','Expected compiler failure')
                 assert progress()['stage']=='WaitingForReplacement' and updates()==['Uploaded']
@@ -1338,6 +1362,14 @@ def run():
                     assert len(accepted) == len(rejected) == 1
                     winner, loser = accepted[0], rejected[0]
                     assert loser['errorCode'] == 'active_attempt_exists'
+                    assert loser['activeAttemptId'] == winner['attemptId']
+                    assert 'activeIdempotencyKey' not in loser
+                    id_route = '/api/admin/notes/'+note['id']+'/pdf-generation-attempts/by-id/'+loser['activeAttemptId']
+                    active_by_id = api(id_route, token=admin)
+                    assert active_by_id['attemptStatus'] in ('queued','running')
+                    assert 'idempotencyKey' not in active_by_id
+                    api(id_route, token=buyer, ok=(403,))
+                    api(id_route.replace(note['id'], str(uuid.uuid4())), token=admin, ok=(404,))
 
                     winner_key = winner['idempotencyKey']
                     loser_key = loser['idempotencyKey']
@@ -1373,6 +1405,8 @@ def run():
 
                     replay = retry(loser_key, ok=(409,))
                     assert replay['attemptId'] == loser['attemptId']
+                    assert replay['activeAttemptId'] == winner['attemptId']
+                    assert api(id_route, token=admin)['attemptStatus'] == 'completed'
                     assert execution_count() == before + 1
 
                     print('PASS AD-PDF-06: distinct concurrent keys',
@@ -1520,6 +1554,62 @@ def run():
                 finally:
                     pause_marker.unlink(missing_ok=True)
 
+                # Fail the process after the storage write and before the
+                # publication transaction completes, on this disposable database.
+                prior_path = sql("""SELECT "GeneratedPdfBlobPath" FROM "NoteSubmissions"
+                    WHERE "Id"=:'id'::uuid""", id=note['id'])
+                storage_root = app/"App_Data"/"notes"
+                prior_bytes = (storage_root/prior_path).read_bytes()
+                before_files = set(storage_root.rglob('*.pdf'))
+                staged_key = str(uuid.uuid4())
+                owner = next(w for w in workers if w.poll() is None)
+                sql("""CREATE FUNCTION notmark_qa_hold_publication() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        IF NEW."Status" = 'Completed' AND OLD."Status" = 'Running'
+                            THEN PERFORM pg_sleep(45);
+                        END IF;
+                        RETURN NEW;
+                    END; $$;
+                    CREATE TRIGGER notmark_qa_hold_publication BEFORE UPDATE ON "NotePdfGenerationAttempts"
+                        FOR EACH ROW EXECUTE FUNCTION notmark_qa_hold_publication();""")
+                try:
+                    staged_attempt = retry(staged_key)['attemptId']
+                    staged_path = "generated/"+note['id']+"/"+staged_attempt.replace('-', '')+".pdf"
+                    wait_for(lambda: (storage_root/staged_path).is_file() and
+                        sql("""SELECT count(*) FROM pg_stat_activity WHERE wait_event='PgSleep'
+                            AND query LIKE '%UPDATE "NotePdfGenerationAttempts"%'""")== '1',
+                        'Worker did not reach the storage/publication boundary', seconds=35)
+                    assert attempt_state(staged_key)['attemptStatus'] == 'running'
+                    assert (storage_root/prior_path).read_bytes() == prior_bytes
+                    staged_bytes = (storage_root/staged_path).read_bytes()
+                    staged_size = sql("""SELECT octet_length("Bytes") FROM "NotePdfPublications"
+                        WHERE "AttemptId"=:'id'::uuid""", id=staged_attempt)
+                    assert int(staged_size) == len(staged_bytes) and staged_bytes.startswith(b'%PDF-')
+                    owner.kill()
+                    owner.wait(timeout=15)
+                finally:
+                    if owner.poll() is None:
+                        owner.kill()
+                        owner.wait(timeout=15)
+                    # PostgreSQL may finish its sleep before handling the closed
+                    # client socket. This dedicated QA database owns that session.
+                    sql("""SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+                           WHERE datname=current_database() AND pid<>pg_backend_pid()
+                           AND wait_event='PgSleep'
+                           AND query LIKE '%UPDATE "NotePdfGenerationAttempts"%'""")
+                    sql("""DROP TRIGGER notmark_qa_hold_publication ON "NotePdfGenerationAttempts";
+                          DROP FUNCTION notmark_qa_hold_publication();""")
+                replacement_worker = start(base)
+                wait_for(lambda: attempt_state(staged_key)['attemptStatus']=='completed',
+                         'Stored PDF did not finalize after restart', seconds=90)
+                assert attempt_state(staged_key)['attemptId'] == staged_attempt
+                assert key_count(staged_key) == 1
+                assert (storage_root/staged_path).read_bytes() == staged_bytes
+                assert not (storage_root/prior_path).exists()
+                assert set(storage_root.rglob('*.pdf')) - before_files == {storage_root/staged_path}
+                assert sql("""SELECT count(*) FROM "NotePdfPublications"
+                    WHERE "AttemptId"=:'id'::uuid""", id=staged_attempt) == '0'
+                print('PASS AD-PDF-11: post-storage interruption recovered with the same PDF and zero extra objects')
                 print('ADMIN PDF EXTENDED ACCEPTANCE: COMPLETE')
 
 

@@ -59,6 +59,8 @@ public sealed class AppDbContext(
     public DbSet<NotePdfGenerationAttempt> NotePdfGenerationAttempts =>
         Set<NotePdfGenerationAttempt>();
 
+    public DbSet<NotePdfPublication> NotePdfPublications => Set<NotePdfPublication>();
+
     protected override void OnModelCreating(
         ModelBuilder modelBuilder)
     {
@@ -79,6 +81,14 @@ public sealed class AppDbContext(
         attempt.HasOne(x => x.Submission).WithOne().HasForeignKey<NoteSubmissionAttempt>(x => x.SubmissionId)
             .OnDelete(DeleteBehavior.SetNull);
         ConfigureNotePdfGenerationAttempt(modelBuilder);
+        modelBuilder.Entity<NotePdfPublication>(publication =>
+        {
+            publication.ToTable("NotePdfPublications");
+            publication.HasKey(x => x.AttemptId);
+            publication.HasOne(x => x.Attempt).WithOne()
+                .HasForeignKey<NotePdfPublication>(x => x.AttemptId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
         ConfigureNotePdfGenerationArtifact(modelBuilder);
         ConfigureNoteAiReview(modelBuilder);
         ConfigureOrder(modelBuilder);

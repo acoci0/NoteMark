@@ -35,4 +35,9 @@ public sealed class NotePdfGenerationAttempt
     public string? ResultBlobPath { get; set; }
 
     public string? ErrorCode { get; set; }
+
+    public Guid? ConflictingAttemptId { get; set; }
+
+    // Null for retries, server-generated background attempts and legacy rows.
+    public string? ApprovalPayloadHash { get; set; }
 }

@@ -559,8 +559,14 @@ namespace NotMarket.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ApprovalPayloadHash")
+                        .HasColumnType("text");
+
                     b.Property<DateTimeOffset?>("CompletedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ConflictingAttemptId")
+                        .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -607,6 +613,39 @@ namespace NotMarket.Api.Migrations
                         .HasDatabaseName("UX_PdfAttempt_Submission_Key");
 
                     b.ToTable("NotePdfGenerationAttempts", (string)null);
+                });
+
+            modelBuilder.Entity("NotMarket.Api.Domain.NotePdfPublication", b =>
+                {
+                    b.Property<Guid>("AttemptId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Bytes")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTimeOffset>("CompiledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CompilerName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ModelName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("PromptVersion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TemplateVersion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("AttemptId");
+
+                    b.ToTable("NotePdfPublications", (string)null);
                 });
 
             modelBuilder.Entity("NotMarket.Api.Domain.NoteRequest", b =>
@@ -1192,6 +1231,17 @@ namespace NotMarket.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("Submission");
+                });
+
+            modelBuilder.Entity("NotMarket.Api.Domain.NotePdfPublication", b =>
+                {
+                    b.HasOne("NotMarket.Api.Domain.NotePdfGenerationAttempt", "Attempt")
+                        .WithOne()
+                        .HasForeignKey("NotMarket.Api.Domain.NotePdfPublication", "AttemptId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Attempt");
                 });
 
             modelBuilder.Entity("NotMarket.Api.Domain.NoteRequest", b =>

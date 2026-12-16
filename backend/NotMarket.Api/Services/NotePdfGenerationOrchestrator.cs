@@ -92,8 +92,7 @@ public sealed class NotePdfGenerationOrchestrator(
 
         cancellationToken = workCancellation.Token;
 
-        string? newlyGeneratedPath = null;
-        var finalCommitAttempted = false;
+        var publicationStagingStarted = false;
 
         try
         {
@@ -120,6 +119,14 @@ public sealed class NotePdfGenerationOrchestrator(
             await ValidateGenerationApprovalAsync(
                 submission,
                 cancellationToken);
+
+            var staged = await db.NotePdfPublications.SingleOrDefaultAsync(
+                x => x.AttemptId == attemptId, cancellationToken);
+            if (staged is not null)
+            {
+                publicationStagingStarted = true;
+                return await PublishAsync(submission, staged, leaseToken, cancellationToken);
+            }
 
             await using var originalDocument =
                 await storage.OpenReadAsync(
@@ -478,166 +485,48 @@ public sealed class NotePdfGenerationOrchestrator(
                         latexSource),
                     cancellationToken);
 
-            await using var generatedDocument =
-                new MemoryStream(
-                    compilationResult.PdfBytes,
-                    writable:
-                        false);
-
-            /*
-             * Yeni PDF önce storage'a yazılır.
-             * Veritabanı güncellenemezse bu dosya
-             * catch bloğunda temizlenecektir.
-             */
-            newlyGeneratedPath =
-                await storage.SaveGeneratedAsync(
-                    submission.Id,
-                    generatedDocument,
-                    cancellationToken);
-
-            var previousGeneratedPath =
-                submission.GeneratedPdfBlobPath;
-
-            submission.GeneratedPdfBlobPath =
-                newlyGeneratedPath;
-
-            submission.PdfGeneratedAt =
-                compilationResult.CompiledAt;
-
-            submission.PdfGenerationModelName =
-                modelName;
-
-            submission.PdfConversionPromptVersion =
-                promptVersion;
-
-            submission.PdfTemplateVersion =
-                templateVersion;
-
-            submission.PdfCompilerName =
-                compilationResult.CompilerName;
-
-            submission.PdfGenerationError =
-                null;
-
-            /*
-             * Approved durumu yalnızca PDF
-             * storage'a kaydedildikten sonra verilir.
-             */
-            submission.Status =
-                NoteSubmissionStatus.Approved;
-
-            await using (var resultTx =
-                await db.Database.BeginTransactionAsync(
-                    cancellationToken))
+            if (compilationResult.PdfBytes.Length == 0 ||
+                compilationResult.PdfBytes.Length > _pdfGenerationOptions.MaxGeneratedPdfBytes)
             {
-                await attemptLease.LockSubmissionAsync(
-                    noteSubmissionId, cancellationToken);
+                throw new InvalidOperationException("Üretilen PDF izin verilen boyutta değil.");
+            }
 
-                if (!await attemptLease.FenceAsync(
-                    attemptId, leaseToken, cancellationToken))
-                {
-                    throw new OperationCanceledException(
-                        "PDF attempt ownership lost.");
-                }
+            staged = new NotePdfPublication
+            {
+                AttemptId = attemptId,
+                Bytes = compilationResult.PdfBytes,
+                ModelName = modelName,
+                PromptVersion = promptVersion,
+                TemplateVersion = templateVersion,
+                CompilerName = compilationResult.CompilerName,
+                CompiledAt = compilationResult.CompiledAt
+            };
 
-                var currentAttempt =
-                    await db.NotePdfGenerationAttempts.SingleAsync(
-                        x => x.Id == attemptId,
-                        cancellationToken);
+            await using (var stageTx =
+                await db.Database.BeginTransactionAsync(cancellationToken))
+            {
+                await attemptLease.LockSubmissionAsync(noteSubmissionId, cancellationToken);
+                if (!await attemptLease.FenceAsync(attemptId, leaseToken, cancellationToken))
+                    throw new OperationCanceledException("PDF attempt ownership lost.");
 
-                currentAttempt.Status =
-                    PdfGenerationAttemptStatus.Completed;
-
-                currentAttempt.CompletedAt =
-                    DateTimeOffset.UtcNow;
-
-                currentAttempt.ResultBlobPath =
-                    newlyGeneratedPath;
-
-                currentAttempt.ErrorCode = null;
-                currentAttempt.LeaseToken = null;
-                currentAttempt.LeaseExpiresAt = null;
-
+                db.NotePdfPublications.Add(staged);
+                publicationStagingStarted = true; // The commit can be uncertain.
                 await db.SaveChangesAsync(cancellationToken);
-
-                finalCommitAttempted = true;
-                await resultTx.CommitAsync(CancellationToken.None);
+                await stageTx.CommitAsync(CancellationToken.None);
             }
 
-            /*
-             * Yeniden üretim yapılmışsa eski PDF,
-             * yeni kayıt başarıyla veritabanına
-             * yazıldıktan sonra temizlenir.
-             */
-            if (
-                !string.IsNullOrWhiteSpace(
-                    previousGeneratedPath) &&
-                !string.Equals(
-                    previousGeneratedPath,
-                    newlyGeneratedPath,
-                    StringComparison.Ordinal)
-            )
-            {
-                await TryDeleteOldDocumentAsync(
-                    previousGeneratedPath);
-            }
-
-            return new NotePdfGenerationResult(
-                submission.Id,
-                newlyGeneratedPath,
-                compilationResult
-                    .PdfBytes
-                    .Length,
-                modelName,
-                promptVersion,
-                templateVersion,
-                compilationResult.CompilerName,
-                compilationResult.CompiledAt);
+            return await PublishAsync(submission, staged, leaseToken, cancellationToken);
         }
-        catch (OperationCanceledException)
-            when (
-                cancellationToken
-                    .IsCancellationRequested
-            )
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            /*
-             * Uygulama kapanışı sırasında işlem
-             * yarım kalırsa kayıt PdfGenerating
-             * olarak bırakılır. Background service
-             * sonraki başlangıçta tekrar kuyruğa alır.
-             */
-            if (
-                !finalCommitAttempted &&
-                !string.IsNullOrWhiteSpace(
-                    newlyGeneratedPath)
-            )
-            {
-                await TryDeleteNewDocumentAsync(
-                    newlyGeneratedPath);
-            }
-
             throw;
         }
         catch (Exception exception)
         {
-            if (
-                !finalCommitAttempted &&
-                !string.IsNullOrWhiteSpace(
-                    newlyGeneratedPath)
-            )
-            {
-                await TryDeleteNewDocumentAsync(
-                    newlyGeneratedPath);
-            }
-
-            if (!finalCommitAttempted)
-            {
-                await MarkGenerationFailedAsync(
-                    noteSubmissionId,
-                    attemptId,
-                    leaseToken,
-                    exception);
-            }
+            // A publish failure or uncertain commit is recoverable at the same
+            // key after the lease expires; do not mark failed or delete its PDF.
+            if (!publicationStagingStarted)
+                await MarkGenerationFailedAsync(noteSubmissionId, attemptId, leaseToken, exception);
 
             throw;
         }
@@ -646,6 +535,58 @@ public sealed class NotePdfGenerationOrchestrator(
             heartbeatCancellation.Cancel();
             await heartbeat;
         }
+    }
+
+    private async Task<NotePdfGenerationResult> PublishAsync(
+        NoteSubmission submission,
+        NotePdfPublication staged,
+        Guid leaseToken,
+        CancellationToken ct)
+    {
+        var destination = NoteGeneratedPath.ForAttempt(submission.Id, staged.AttemptId);
+        await using var document = new MemoryStream(staged.Bytes, writable: false);
+        var path = await storage.SaveGeneratedAsync(destination, document, ct);
+        if (!string.Equals(path, destination, StringComparison.Ordinal))
+            throw new InvalidOperationException("Unexpected generated PDF destination.");
+
+        var previous = submission.GeneratedPdfBlobPath;
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            await attemptLease.LockSubmissionAsync(submission.Id, ct);
+            if (!await attemptLease.FenceAsync(staged.AttemptId, leaseToken, ct))
+                throw new OperationCanceledException("PDF attempt ownership lost.");
+
+            var attempt = await db.NotePdfGenerationAttempts.SingleAsync(
+                x => x.Id == staged.AttemptId, ct);
+            attempt.Status = PdfGenerationAttemptStatus.Completed;
+            attempt.CompletedAt = DateTimeOffset.UtcNow;
+            attempt.ResultBlobPath = path;
+            attempt.ErrorCode = null;
+            attempt.LeaseToken = null;
+            attempt.LeaseExpiresAt = null;
+
+            submission.GeneratedPdfBlobPath = path;
+            submission.PdfGeneratedAt = staged.CompiledAt;
+            submission.PdfGenerationModelName = staged.ModelName;
+            submission.PdfConversionPromptVersion = staged.PromptVersion;
+            submission.PdfTemplateVersion = staged.TemplateVersion;
+            submission.PdfCompilerName = staged.CompilerName;
+            submission.PdfGenerationError = null;
+            submission.Status = NoteSubmissionStatus.Approved;
+
+            // Keep the bytes until the same transaction publishes the reference.
+            db.NotePdfPublications.Remove(staged);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(CancellationToken.None);
+        }
+
+        if (!string.IsNullOrWhiteSpace(previous) &&
+            !string.Equals(previous, path, StringComparison.Ordinal))
+            await TryDeleteOldDocumentAsync(previous);
+
+        return new NotePdfGenerationResult(submission.Id, path, staged.Bytes.Length,
+            staged.ModelName, staged.PromptVersion, staged.TemplateVersion,
+            staged.CompilerName, staged.CompiledAt);
     }
 
     private async Task RenewLeaseUntilStoppedAsync(
@@ -819,24 +760,6 @@ public sealed class NotePdfGenerationOrchestrator(
                 updateException,
                 "PDF failure could not be persisted. AttemptId: {AttemptId}",
                 attemptId);
-        }
-    }
-
-    private async Task TryDeleteNewDocumentAsync(
-        string relativePath)
-    {
-        try
-        {
-            await storage.DeleteAsync(
-                relativePath,
-                CancellationToken.None);
-        }
-        catch (Exception cleanupException)
-        {
-            logger.LogWarning(
-                cleanupException,
-                "Başarısız PDF üretiminin yeni dosyası temizlenemedi. Path: {DocumentPath}",
-                relativePath);
         }
     }
 

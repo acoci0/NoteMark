@@ -28,7 +28,7 @@ public sealed class SupabaseNoteDocumentStorage(
     }
 
     public async Task<string> SaveGeneratedAsync(
-        Guid noteSubmissionId,
+        string relativePath,
         Stream content,
         CancellationToken cancellationToken)
     {
@@ -37,18 +37,9 @@ public sealed class SupabaseNoteDocumentStorage(
             content.Position = 0;
         }
 
-        var key =
-            "generated/" +
-            $"{noteSubmissionId:D}/" +
-            $"{Guid.NewGuid():N}.pdf";
-
         await objectStore.PutAsync(
-            _bucket,
-            key,
-            content,
-            cancellationToken);
-
-        return key;
+            _bucket, relativePath, content, cancellationToken);
+        return relativePath;
     }
 
     public Task<Stream?> OpenReadAsync(
