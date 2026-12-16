@@ -499,3 +499,138 @@ test('PDF SECURITY: ilk POST sürerken erken kontrol ve tekrar gönderim engelle
   expect(posts).toBe(1);
   expect(checks).toBe(0);
 });
+
+
+// PDF RECOVERY FINAL
+
+const recoveryScope =
+  `notmark:pdf-attempt:44444444-4444-4444-8444-444444444444:${requestBase.id}`;
+
+const recoveryKey = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const legacyKey = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+test('PDF RECOVERY: eski anahtar kaybolmadan taşınır', async ({ page }) => {
+  await setup(page);
+  await page.addInitScript(({ scope, key }) => {
+    sessionStorage.setItem(scope, key);
+  }, { scope: recoveryScope, key: legacyKey });
+
+  await page.goto('/student/marketplace');
+
+  await expect.poll(() => page.evaluate(
+    scope => localStorage.getItem(scope), recoveryScope
+  )).toBe(legacyKey);
+
+  await expect(page.getByRole('button', {
+    name: 'Bekleyen gönderimin durumunu kontrol et',
+    exact: true,
+  })).toBeVisible();
+});
+
+test('PDF RECOVERY: panodan kaldırılan talep aynı anahtarla doğrulanır', async ({ page }) => {
+  let posts = 0;
+  let checks = 0;
+
+  await setup(page, {
+    board: route => body(route, []),
+    upload: route => {
+      posts++;
+      return body(route, uploaded, 202);
+    },
+    attempts: route => {
+      checks++;
+      expect(route.request().method()).toBe('GET');
+      expect(route.request().url()).toContain(
+        `/${requestBase.id}/${recoveryKey}`
+      );
+      return body(route, checks === 1
+        ? { state: 'unknown' }
+        : { state: 'saved', submission: uploaded });
+    },
+  });
+
+  await page.goto('/student/marketplace');
+
+  await page.evaluate(({ scope, key }) => {
+    localStorage.setItem(scope, key);
+  }, { scope: recoveryScope, key: recoveryKey });
+
+  await page.reload();
+
+  const check = page.getByRole('button', {
+    name: 'Bekleyen gönderim 1: Durumu tekrar kontrol et',
+    exact: true,
+  });
+
+  await expect(check).toBeVisible();
+  await check.click();
+
+  await expect(page.getByText(
+    'Gönderimin sonucu henüz doğrulanmadı.',
+    { exact: true }
+  )).toBeVisible();
+
+  expect(await page.evaluate(
+    scope => localStorage.getItem(scope), recoveryScope
+  )).toBe(recoveryKey);
+
+  await check.click();
+
+  await expect(page.getByText(
+    'Bekleyen gönderimin kaydedildiği doğrulandı.',
+    { exact: true }
+  )).toBeVisible();
+
+  expect(await page.evaluate(
+    scope => localStorage.getItem(scope), recoveryScope
+  )).toBeNull();
+
+  expect(posts).toBe(0);
+  expect(checks).toBe(2);
+});
+
+test('PDF RECOVERY: çakışan eski ve yeni anahtar korunur', async ({ page }) => {
+  const checked = [];
+
+  await setup(page, {
+    board: route => body(route, []),
+    attempts: route => {
+      checked.push(new URL(route.request().url()).pathname.split('/').pop());
+      return body(route, { state: 'failed' });
+    },
+  });
+
+  await page.goto('/student/marketplace');
+
+  await page.evaluate(({ scope, current, legacy }) => {
+    localStorage.setItem(scope, current);
+    sessionStorage.setItem(scope, legacy);
+  }, {
+    scope: recoveryScope,
+    current: recoveryKey,
+    legacy: legacyKey,
+  });
+
+  await page.reload();
+
+  const buttons = page.getByRole('button', {
+    name: /Bekleyen gönderim \d+: Durumu tekrar kontrol et/,
+  });
+
+  await expect(buttons).toHaveCount(2);
+
+  await buttons.first().click();
+  await expect(buttons).toHaveCount(1);
+
+  await buttons.first().click();
+  await expect(buttons).toHaveCount(0);
+
+  expect(checked.sort()).toEqual(
+    [recoveryKey, legacyKey].sort()
+  );
+
+  expect(await page.evaluate(scope => [
+    localStorage.getItem(scope),
+    sessionStorage.getItem(scope),
+  ], recoveryScope)).toEqual([null, null]);
+});
