@@ -1488,7 +1488,11 @@ def run():
             print('PASS: clean startup, catalog, student verification, valid/truncated PDF, access, interrupted review recovery')
             if os.environ.get('NOTMARK_QA_REAL_BROWSER') == '1':
                 from pdf_upload_browser import run_pdf_browser
-                run_pdf_browser(base, api, pdf, wait_for, sql, seller, buyer, verification, admin)
+                run_pdf_browser(
+                    base, api, pdf, wait_for, sql,
+                    seller, buyer, verification, admin,
+                    original_files
+                )
 
             # SV03_ACCOUNT_PARTITION_HTTP: all fixtures are synthetic and local.
             # Keep this after the existing smoke assertions to avoid changing their counts.

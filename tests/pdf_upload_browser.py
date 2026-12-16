@@ -11,11 +11,12 @@ import socket
 import subprocess
 import tempfile
 import threading
+import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 
-def run_pdf_browser(base, api, pdf, wait_for, sql, seller, buyer, verification, admin):
+def run_pdf_browser(base, api, pdf, wait_for, sql, seller, buyer, verification, admin, original_files):
     submit = '/api/student/note-submissions'
     document = pdf('browser-disconnect', 3)
     digest = sha256(document).hexdigest()
@@ -30,6 +31,9 @@ def run_pdf_browser(base, api, pdf, wait_for, sql, seller, buyer, verification, 
 
     def notes(request_id):
         return sql("""SELECT "Id" FROM "NoteSubmissions" WHERE "RequestId"=:'id'::uuid""", id=request_id).splitlines()
+
+    baseline_files = original_files()
+    snapshots = {}
 
     class Proxy(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -68,6 +72,16 @@ def run_pdf_browser(base, api, pdf, wait_for, sql, seller, buyer, verification, 
                                      headers=dict(headers, **{'Content-Length':str(len(payload))}))
                     upstream.close()
                     assert not notes(request_id)
+                    for _ in range(10):
+                        time.sleep(0.2)
+                        assert not notes(request_id)
+                        assert original_files() == baseline_files
+                    snapshots['DURING'] = original_files()
+                    assert snapshots['DURING'] == baseline_files
+                    print(
+                        'J1 INTERRUPTED: rows=0, new_files=0',
+                        flush=True
+                    )
                     return self.drop()
                 upstream.request(self.command, self.path, payload, headers=headers)
                 response = upstream.getresponse()
@@ -76,6 +90,9 @@ def run_pdf_browser(base, api, pdf, wait_for, sql, seller, buyer, verification, 
                     captured[mode][-1][1] = response.status
                 if mode == 'AFTER':
                     assert response.status == 202 and len(notes(request_id)) == 1
+                    snapshots['AFTER'] = original_files()
+                    assert baseline_files.issubset(snapshots['AFTER'])
+                    assert len(snapshots['AFTER'] - baseline_files) == 2
                     return self.drop()
                 self.send_response(response.status)
                 for k,v in response.getheaders():
@@ -111,10 +128,54 @@ def run_pdf_browser(base, api, pdf, wait_for, sql, seller, buyer, verification, 
             assert [entry[1] for entry in captured['DURING']] == [None, 202]
             assert captured['DURING'][0][0] != captured['DURING'][1][0]
             assert [entry[1] for entry in captured['AFTER']] == [202]
+            assert 'DURING' in snapshots
+            assert 'AFTER' in snapshots
+
+            final_files = original_files()
+            assert baseline_files.issubset(final_files)
+            assert len(final_files - baseline_files) == 2
+            assert final_files == snapshots['AFTER']
+            matched_files = set()
+
+            for request_id, mode in request_ids.items():
+                if mode == 'AFTER':
+                    key = captured[mode][0][0]
+                    result = api(
+                        submit + '/attempts/' + request_id + '/' + key,
+                        token=seller
+                    )
+                    assert result['state'] == 'saved'
+                    assert result['submission']['id'] == notes(request_id)[0]
+                    print(
+                        'J2 RECOVERY: original key matches persisted ID',
+                        flush=True
+                    )
+
             for request_id in request_ids:
                 ids = notes(request_id)
                 assert len(ids) == 1
+                blob = sql(
+                    '''SELECT "OriginalBlobPath"
+                       FROM "NoteSubmissions"
+                       WHERE "Id"=:'id'::uuid''',
+                    id=ids[0]
+                )
+                matches = {
+                    path for path in final_files - baseline_files
+                    if str(path).endswith('/' + blob.lstrip('/'))
+                }
+                assert len(matches) == 1, (blob, matches)
+                assert not matches.intersection(matched_files)
+                matched_files.update(matches)
                 assert api('/api/admin/notes/'+ids[0]+'/original-document',token=admin) == document
+            assert matched_files == final_files - baseline_files
+            print('J1 FINAL: rows=1, files=1, POST=2, orphan=0')
+            print('J2 FINAL: rows=1, files=1, POST=1, orphan=0')
+            print(
+                f'PDF COUNTS: before={len(baseline_files)}, '
+                f'after={len(final_files)}, '
+                f'new={len(final_files-baseline_files)}'
+            )
             print('PASS: real browser + PostgreSQL, TCP cuts during transfer and after persistence; one original per request')
         finally:
             process.terminate()
