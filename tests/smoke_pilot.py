@@ -126,12 +126,14 @@ def run():
         fixture_mode = not compiler
         fail_marker = Path(work)/"fail-pdf"
         single_page_marker = Path(work)/"single-page-pdf"
+        pause_marker = Path(work)/"pause-pdf"
         if fixture_mode:
             # CI uses a deterministic fixture; locally the same test can run
             # against an installed Tectonic by setting NOTMARK_QA_TECTONIC.
             fixture = Path(work)/'tectonic-fixture'
-            fixture.write_text(f"#!{sys.executable}\nimport pathlib, sys\n"
-                               f"if pathlib.Path({str(fail_marker)!r}).exists(): sys.exit(1)\n"
+            fixture.write_text(f"#!{sys.executable}\nimport pathlib, sys, time\n"
+                               f"while pathlib.Path({str(pause_marker)!r}).exists(): time.sleep(0.1)\n"
+                              f"if pathlib.Path({str(fail_marker)!r}).exists(): sys.exit(1)\n"
                                f"content = {pdf('compiler-output',1)!r} if pathlib.Path({str(single_page_marker)!r}).exists() else {pdf('compiler-output',3)!r}\n"
                                f"pathlib.Path(sys.argv[-1]).with_suffix('.pdf').write_bytes(content)\n")
             fixture.chmod(0o700)
@@ -1139,6 +1141,388 @@ def run():
             assert ready[0]['topic']==rq['topic'] and 'generatedPdfBlobPath' not in ready[0]
             api(preview_path,token=seller,ok=(404,))
             api(preview_path,ok=(401,))
+
+            # ADMIN_PDF_ATTEMPT_ACCEPTANCE
+            if os.environ.get("NOTMARK_QA_ADMIN_PDF") == "1":
+                from concurrent.futures import ThreadPoolExecutor
+
+                admin_path = '/api/admin/notes/' + note['id']
+                retry_path = admin_path + '/retry-pdf-generation'
+                attempt_path = admin_path + '/pdf-generation-attempts/'
+
+                def attempt_state(key, origin=None):
+                    return api(
+                        attempt_path + key,
+                        token=admin,
+                        origin=origin)
+
+                def retry(key, origin=None, ok=(200,202)):
+                    return api(
+                        retry_path, {}, admin,
+                        headers={'Idempotency-Key': key},
+                        origin=origin, ok=ok)
+
+                def execution_count():
+                    return int(sql("""
+                        SELECT "PdfGenerationAttemptCount"
+                        FROM "NoteSubmissions"
+                        WHERE "Id"=:'id'::uuid
+                    """, id=note['id']))
+
+                def key_count(key):
+                    return int(sql("""
+                        SELECT count(*)
+                        FROM "NotePdfGenerationAttempts"
+                        WHERE "SubmissionId"=:'id'::uuid
+                          AND "IdempotencyKey"=:'key'::uuid
+                    """, id=note['id'], key=key))
+
+                key = str(uuid.uuid4())
+                before = execution_count()
+
+                assert attempt_state(key)['attemptStatus'] == 'unknown'
+                assert key_count(key) == 0
+
+                print('PASS AD-PDF-01: unknown query creates no job')
+
+                first = retry(key)
+                attempt_id = first['attemptId']
+
+                wait_for(
+                    lambda: attempt_state(key)['attemptStatus']
+                        == 'completed',
+                    'Admin PDF attempt did not complete',
+                    seconds=60)
+
+                completed = attempt_state(key)
+
+                assert completed['attemptId'] == attempt_id
+                assert key_count(key) == 1
+                assert execution_count() == before + 1
+
+                print('PASS AD-PDF-02: completion between queries',
+                      'attemptId=', attempt_id, 'jobs=1')
+
+                replay = retry(key)
+
+                assert replay['attemptId'] == attempt_id
+                assert key_count(key) == 1
+                assert execution_count() == before + 1
+
+                print('PASS AD-PDF-03: completed key replay',
+                      'attemptId=', attempt_id, 'jobs=1')
+
+                with socket.socket() as binding:
+                    binding.bind(('127.0.0.1', 0))
+                    second_origin = (
+                        f'http://127.0.0.1:{binding.getsockname()[1]}'
+                    )
+
+                second_worker = start(second_origin)
+
+                concurrent_key = str(uuid.uuid4())
+                before = execution_count()
+                barrier = threading.Barrier(2)
+
+                def concurrent_retry(origin):
+                    barrier.wait(timeout=10)
+                    return retry(concurrent_key, origin)
+
+                try:
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        a = pool.submit(concurrent_retry, base)
+                        b = pool.submit(concurrent_retry, second_origin)
+                        left = a.result(timeout=30)
+                        right = b.result(timeout=30)
+
+                    assert left['attemptId'] == right['attemptId']
+
+                    wait_for(
+                        lambda: attempt_state(concurrent_key)
+                            ['attemptStatus'] == 'completed',
+                        'Concurrent attempt did not complete',
+                        seconds=60)
+
+                    assert key_count(concurrent_key) == 1
+                    assert execution_count() == before + 1
+
+                    print('PASS AD-PDF-04: two API instances, same key',
+                          'attemptId=', left['attemptId'], 'jobs=1')
+                finally:
+                    second_worker.terminate()
+                    second_worker.wait(timeout=15)
+
+                print('ADMIN PDF INITIAL ACCEPTANCE: 4/4 PASSED')
+                if fixture_mode:
+                    old_path = sql("""
+                        SELECT "GeneratedPdfBlobPath"
+                        FROM "NoteSubmissions"
+                        WHERE "Id"=:'id'::uuid
+                    """, id=note['id'])
+
+                    assert old_path
+                    old_file = app/"App_Data"/"notes"/old_path
+                    assert old_file.is_file()
+                    old_bytes = old_file.read_bytes()
+
+                    failed_key = str(uuid.uuid4())
+                    before = execution_count()
+
+                    fail_marker.touch()
+                    try:
+                        failed_attempt = retry(failed_key)
+
+                        wait_for(
+                            lambda: attempt_state(failed_key)
+                                ['attemptStatus'] == 'failed',
+                            'Expected PDF generation failure',
+                            seconds=60)
+
+                        failed_state = attempt_state(failed_key)
+
+                        assert failed_state['attemptId'] == (
+                            failed_attempt['attemptId'])
+                        assert execution_count() == before + 1
+                        assert key_count(failed_key) == 1
+
+                        current_path = sql("""
+                            SELECT "GeneratedPdfBlobPath"
+                            FROM "NoteSubmissions"
+                            WHERE "Id"=:'id'::uuid
+                        """, id=note['id'])
+
+                        assert current_path == old_path
+                        assert old_file.is_file()
+                        assert old_file.read_bytes() == old_bytes
+
+                        print(
+                            'PASS AD-PDF-05: failed generation preserves old PDF',
+                            'attemptId=', failed_attempt['attemptId'],
+                            'jobs=1')
+                    finally:
+                        fail_marker.unlink(missing_ok=True)
+
+                    recovery_key = str(uuid.uuid4())
+                    retry(recovery_key)
+
+                    wait_for(
+                        lambda: attempt_state(recovery_key)
+                            ['attemptStatus'] == 'completed',
+                        'Recovery generation did not complete',
+                        seconds=60)
+
+
+                assert fixture_mode
+                second_worker = start(second_origin)
+                before = execution_count()
+                keys = [str(uuid.uuid4()), str(uuid.uuid4())]
+                barrier = threading.Barrier(2)
+
+                def distinct_retry(key, origin):
+                    barrier.wait(timeout=10)
+                    return retry(key, origin, ok=(202,409))
+
+                pause_marker.touch()
+                try:
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        a = pool.submit(distinct_retry, keys[0], base)
+                        b = pool.submit(distinct_retry, keys[1], second_origin)
+                        responses = [a.result(timeout=30),
+                                     b.result(timeout=30)]
+
+                    accepted = [r for r in responses
+                                if r['attemptStatus'] in ('queued', 'running')]
+                    rejected = [r for r in responses
+                                if r['attemptStatus'] == 'failed']
+
+                    assert len(accepted) == len(rejected) == 1
+                    winner, loser = accepted[0], rejected[0]
+                    assert loser['errorCode'] == 'active_attempt_exists'
+
+                    winner_key = winner['idempotencyKey']
+                    loser_key = loser['idempotencyKey']
+
+                    wait_for(
+                        lambda: attempt_state(winner_key)['attemptStatus']
+                            == 'running',
+                        'Accepted attempt did not start',
+                        seconds=30)
+
+                    assert execution_count() == before + 1
+                    assert key_count(winner_key) == 1
+                    assert key_count(loser_key) == 1
+
+                    rejected_state = attempt_state(loser_key)
+                    assert rejected_state['attemptId'] == loser['attemptId']
+                    assert rejected_state['attemptStatus'] == 'failed'
+
+                    pause_marker.unlink()
+
+                    wait_for(
+                        lambda: sql("""
+                            SELECT "Status"
+                            FROM "NotePdfGenerationAttempts"
+                            WHERE "Id"=:'id'::uuid
+                        """, id=winner['attemptId']) == 'Completed',
+                        'Accepted attempt did not finish',
+                        seconds=60)
+
+                    final_state = attempt_state(winner_key)
+                    assert final_state['attemptStatus'] == 'completed'
+                    assert final_state['attemptId'] == winner['attemptId']
+
+                    replay = retry(loser_key, ok=(409,))
+                    assert replay['attemptId'] == loser['attemptId']
+                    assert execution_count() == before + 1
+
+                    print('PASS AD-PDF-06: distinct concurrent keys',
+                          'accepted=', winner['attemptId'],
+                          'rejected=', loser['attemptId'],
+                          'jobs=1')
+
+                    print('PASS AD-PDF-07: running to completed between GETs',
+                          'attemptId=', winner['attemptId'])
+
+                finally:
+                    pause_marker.unlink(missing_ok=True)
+                    second_worker.terminate()
+                    second_worker.wait(timeout=15)
+
+
+                # AD-PDF-08: discard a real upstream HTTP response.
+                from http.server import BaseHTTPRequestHandler
+                import http.client
+
+                lost_key = str(uuid.uuid4())
+                before = execution_count()
+                upstream = {}
+                received = threading.Event()
+
+                class DropResponseHandler(BaseHTTPRequestHandler):
+                    def do_POST(self):
+                        target = urllib.parse.urlsplit(base)
+                        conn = http.client.HTTPConnection(
+                            target.hostname, target.port, timeout=30)
+                        try:
+                            body = self.rfile.read(
+                                int(self.headers['Content-Length']))
+                            conn.request("POST", self.path, body=body,
+                                headers={
+                                    'Authorization': self.headers['Authorization'],
+                                    'Content-Type': 'application/json',
+                                    'Idempotency-Key': self.headers['Idempotency-Key']
+                                })
+                            response = conn.getresponse()
+                            upstream['status'] = response.status
+                            upstream['body'] = json.loads(response.read())
+                            self.close_connection = True
+                            received.set()
+                        finally:
+                            conn.close()
+
+                with ThreadingHTTPServer(
+                    ('127.0.0.1', 0), DropResponseHandler
+                ) as proxy:
+                    thread = threading.Thread(
+                        target=proxy.serve_forever, daemon=True)
+                    thread.start()
+                    client = http.client.HTTPConnection(
+                        '127.0.0.1', proxy.server_port, timeout=30)
+                    try:
+                        client.request("POST", retry_path, body=b'{}',
+                            headers={
+                                'Authorization': 'Bearer ' + admin,
+                                'Content-Type': 'application/json',
+                                'Idempotency-Key': lost_key
+                            })
+                        try:
+                            client.getresponse()
+                        except http.client.RemoteDisconnected:
+                            pass
+                        else:
+                            raise AssertionError("Response was not lost")
+                        assert received.wait(10)
+                        assert upstream['status'] == 202
+                    finally:
+                        client.close()
+                        proxy.shutdown()
+                        thread.join(timeout=10)
+
+                lost_id = upstream['body']['attemptId']
+
+                wait_for(
+                    lambda: attempt_state(lost_key)['attemptStatus']
+                        == 'completed',
+                    'Lost response attempt did not complete',
+                    seconds=60)
+
+                assert attempt_state(lost_key)['attemptId'] == lost_id
+                assert retry(lost_key)['attemptId'] == lost_id
+                assert key_count(lost_key) == 1
+                assert execution_count() == before + 1
+
+                print('PASS AD-PDF-08: HTTP response lost',
+                      'attemptId=', lost_id, 'jobs=1')
+
+                # AD-PDF-09: abrupt worker termination and lease recovery.
+                alive = [w for w in workers if w.poll() is None]
+                assert len(alive) == 1
+                owner = alive[0]
+
+                crash_key = str(uuid.uuid4())
+                before = execution_count()
+
+                pause_marker.touch()
+                try:
+                    interrupted = retry(crash_key)
+
+                    wait_for(
+                        lambda: attempt_state(crash_key)['attemptStatus']
+                            == 'running',
+                        'Worker did not claim PDF attempt',
+                        seconds=30)
+
+                    assert execution_count() == before + 1
+
+                    owner.kill()
+                    owner.wait(timeout=15)
+
+                    pause_marker.unlink()
+
+                    replacement_worker = start(base)
+
+                    wait_for(
+                        lambda: attempt_state(crash_key)['attemptStatus']
+                            == 'completed',
+                        'Interrupted PDF attempt was not recovered',
+                        seconds=90)
+
+                    recovered = attempt_state(crash_key)
+
+                    assert recovered['attemptId'] == interrupted['attemptId']
+                    assert key_count(crash_key) == 1
+                    assert execution_count() == before + 2
+
+                    result_path = sql("""
+                        SELECT "ResultBlobPath"
+                        FROM "NotePdfGenerationAttempts"
+                        WHERE "Id"=:'id'::uuid
+                    """, id=recovered['attemptId'])
+
+                    assert result_path
+                    assert (app/"App_Data"/"notes"/result_path
+                            ).read_bytes().startswith(b'%PDF-')
+
+                    print('PASS AD-PDF-09: abrupt worker recovery',
+                          'attemptId=', recovered['attemptId'],
+                          'logical_jobs=1', 'executions=2')
+
+                finally:
+                    pause_marker.unlink(missing_ok=True)
+
+                print('ADMIN PDF EXTENDED ACCEPTANCE: COMPLETE')
+
+
             # The trigger pauses the first writer after storage while the
             # transaction owns the advisory lock and no row is yet visible.
             from concurrent.futures import ThreadPoolExecutor

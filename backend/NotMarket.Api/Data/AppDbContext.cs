@@ -56,6 +56,9 @@ public sealed class AppDbContext(
     public DbSet<Complaint> Complaints =>
         Set<Complaint>();
 
+    public DbSet<NotePdfGenerationAttempt> NotePdfGenerationAttempts =>
+        Set<NotePdfGenerationAttempt>();
+
     protected override void OnModelCreating(
         ModelBuilder modelBuilder)
     {
@@ -75,6 +78,7 @@ public sealed class AppDbContext(
         attempt.HasOne<NoteRequest>().WithMany().HasForeignKey(x => x.RequestId).OnDelete(DeleteBehavior.Cascade);
         attempt.HasOne(x => x.Submission).WithOne().HasForeignKey<NoteSubmissionAttempt>(x => x.SubmissionId)
             .OnDelete(DeleteBehavior.SetNull);
+        ConfigureNotePdfGenerationAttempt(modelBuilder);
         ConfigureNotePdfGenerationArtifact(modelBuilder);
         ConfigureNoteAiReview(modelBuilder);
         ConfigureOrder(modelBuilder);
@@ -82,6 +86,49 @@ public sealed class AppDbContext(
         ConfigureComplaint(modelBuilder);
         ConfigureAuditLog(modelBuilder);
         ConfigureSiteVisit(modelBuilder);
+    }
+
+    private static void ConfigureNotePdfGenerationAttempt(
+        ModelBuilder modelBuilder)
+    {
+        var attempt = modelBuilder.Entity<NotePdfGenerationAttempt>();
+
+        attempt.ToTable("NotePdfGenerationAttempts");
+        attempt.HasKey(x => x.Id);
+
+        attempt.Property(x => x.Status)
+            .HasConversion<string>()
+            .HasMaxLength(24);
+
+        attempt.Property(x => x.ResultBlobPath)
+            .HasMaxLength(500);
+
+        attempt.Property(x => x.ErrorCode)
+            .HasMaxLength(100);
+
+        attempt.HasIndex(x => new
+            {
+                x.SubmissionId,
+                x.IdempotencyKey
+            })
+            .IsUnique()
+            .HasDatabaseName("UX_PdfAttempt_Submission_Key");
+
+        attempt.HasIndex(x => x.SubmissionId)
+            .IsUnique()
+            .HasFilter("\"Status\" IN ('Queued','Running')")
+            .HasDatabaseName("UX_PdfAttempt_ActiveSubmission");
+
+        attempt.HasIndex(x => new
+            {
+                x.Status,
+                x.LeaseExpiresAt
+            });
+
+        attempt.HasOne(x => x.Submission)
+            .WithMany()
+            .HasForeignKey(x => x.SubmissionId)
+            .OnDelete(DeleteBehavior.Cascade);
     }
 
     private static void ConfigureApplicationUser(

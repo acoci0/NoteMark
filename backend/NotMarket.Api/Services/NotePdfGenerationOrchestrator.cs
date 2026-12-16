@@ -9,6 +9,9 @@ namespace NotMarket.Api.Services;
 
 public sealed class NotePdfGenerationOrchestrator(
     AppDbContext db,
+    PdfAttemptLease attemptLease,
+    IServiceScopeFactory scopeFactory,
+    IConfiguration configuration,
     INoteDocumentStorage storage,
     INoteContentConversionService
         contentConversionService,
@@ -54,57 +57,43 @@ public sealed class NotePdfGenerationOrchestrator(
          * atomik olarak PdfGenerating durumuna
          * geçirilir.
          */
-        var claimed =
-            await db.NoteSubmissions
-                .Where(
-                    x =>
-                        x.Id ==
-                            noteSubmissionId &&
-                        x.Status ==
-                            NoteSubmissionStatus
-                                .PdfGeneration)
-                .ExecuteUpdateAsync(
-                    setters =>
-                        setters
-                            .SetProperty(
-                                x => x.Status,
-                                NoteSubmissionStatus
-                                    .PdfGenerating)
-                            .SetProperty(
-                                x =>
-                                    x.PdfGenerationAttemptCount,
-                                x =>
-                                    x.PdfGenerationAttemptCount +
-                                    1)
-                            .SetProperty(
-                                x =>
-                                    x.PdfGenerationError,
-                                (string?)null),
-                    cancellationToken);
+        var leaseSeconds = Math.Clamp(
+            configuration.GetValue<int?>("PdfAttemptLease:Seconds")
+                ?? 120,
+            6,
+            900);
 
-        if (claimed == 0)
-        {
-            var exists =
-                await db.NoteSubmissions
-                    .AsNoTracking()
-                    .AnyAsync(
-                        x =>
-                            x.Id ==
-                                noteSubmissionId,
-                        cancellationToken);
+        var attempt = await attemptLease.ClaimAsync(
+            noteSubmissionId,
+            leaseSeconds,
+            cancellationToken);
 
-            if (!exists)
-            {
-                throw new KeyNotFoundException(
-                    "PDF üretilecek not bulunamadı.");
-            }
-
+        if (attempt is null || attempt.LeaseToken is null)
             throw new InvalidOperationException(
-                "Not PDF üretimine uygun durumda değil veya hâlihazırda işleniyor.");
-        }
+                "PDF üretimi başka bir worker tarafından işleniyor veya üretime uygun değil.");
 
-        string? newlyGeneratedPath =
-            null;
+        var attemptId = attempt.Id;
+        var leaseToken = attempt.LeaseToken.Value;
+
+        using var workCancellation =
+            CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken);
+
+        using var heartbeatCancellation =
+            CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken);
+
+        var heartbeat = RenewLeaseUntilStoppedAsync(
+            attemptId,
+            leaseToken,
+            leaseSeconds,
+            workCancellation,
+            heartbeatCancellation.Token);
+
+        cancellationToken = workCancellation.Token;
+
+        string? newlyGeneratedPath = null;
+        var finalCommitAttempted = false;
 
         try
         {
@@ -460,8 +449,22 @@ public sealed class NotePdfGenerationOrchestrator(
                         DateTimeOffset.UtcNow;
                 }
 
-                await db.SaveChangesAsync(
-                    cancellationToken);
+                await using var cacheTx =
+                    await db.Database.BeginTransactionAsync(
+                        cancellationToken);
+
+                await attemptLease.LockSubmissionAsync(
+                    noteSubmissionId, cancellationToken);
+
+                if (!await attemptLease.FenceAsync(
+                    attemptId, leaseToken, cancellationToken))
+                {
+                    throw new OperationCanceledException(
+                        "PDF attempt ownership lost.");
+                }
+
+                await db.SaveChangesAsync(cancellationToken);
+                await cacheTx.CommitAsync(cancellationToken);
             }
 
             /*
@@ -523,8 +526,43 @@ public sealed class NotePdfGenerationOrchestrator(
             submission.Status =
                 NoteSubmissionStatus.Approved;
 
-            await db.SaveChangesAsync(
-                cancellationToken);
+            await using (var resultTx =
+                await db.Database.BeginTransactionAsync(
+                    cancellationToken))
+            {
+                await attemptLease.LockSubmissionAsync(
+                    noteSubmissionId, cancellationToken);
+
+                if (!await attemptLease.FenceAsync(
+                    attemptId, leaseToken, cancellationToken))
+                {
+                    throw new OperationCanceledException(
+                        "PDF attempt ownership lost.");
+                }
+
+                var currentAttempt =
+                    await db.NotePdfGenerationAttempts.SingleAsync(
+                        x => x.Id == attemptId,
+                        cancellationToken);
+
+                currentAttempt.Status =
+                    PdfGenerationAttemptStatus.Completed;
+
+                currentAttempt.CompletedAt =
+                    DateTimeOffset.UtcNow;
+
+                currentAttempt.ResultBlobPath =
+                    newlyGeneratedPath;
+
+                currentAttempt.ErrorCode = null;
+                currentAttempt.LeaseToken = null;
+                currentAttempt.LeaseExpiresAt = null;
+
+                await db.SaveChangesAsync(cancellationToken);
+
+                finalCommitAttempted = true;
+                await resultTx.CommitAsync(CancellationToken.None);
+            }
 
             /*
              * Yeniden üretim yapılmışsa eski PDF,
@@ -569,6 +607,7 @@ public sealed class NotePdfGenerationOrchestrator(
              * sonraki başlangıçta tekrar kuyruğa alır.
              */
             if (
+                !finalCommitAttempted &&
                 !string.IsNullOrWhiteSpace(
                     newlyGeneratedPath)
             )
@@ -582,6 +621,7 @@ public sealed class NotePdfGenerationOrchestrator(
         catch (Exception exception)
         {
             if (
+                !finalCommitAttempted &&
                 !string.IsNullOrWhiteSpace(
                     newlyGeneratedPath)
             )
@@ -590,11 +630,76 @@ public sealed class NotePdfGenerationOrchestrator(
                     newlyGeneratedPath);
             }
 
-            await MarkGenerationFailedAsync(
-                noteSubmissionId,
-                exception);
+            if (!finalCommitAttempted)
+            {
+                await MarkGenerationFailedAsync(
+                    noteSubmissionId,
+                    attemptId,
+                    leaseToken,
+                    exception);
+            }
 
             throw;
+        }
+        finally
+        {
+            heartbeatCancellation.Cancel();
+            await heartbeat;
+        }
+    }
+
+    private async Task RenewLeaseUntilStoppedAsync(
+        Guid attemptId,
+        Guid leaseToken,
+        int seconds,
+        CancellationTokenSource workCancellation,
+        CancellationToken stoppingToken)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(
+                TimeSpan.FromSeconds(seconds / 3.0));
+
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+            {
+                await using var scope =
+                    scopeFactory.CreateAsyncScope();
+
+                var lease = scope.ServiceProvider
+                    .GetRequiredService<PdfAttemptLease>();
+
+                using var deadline =
+                    CancellationTokenSource.CreateLinkedTokenSource(
+                        stoppingToken);
+
+                deadline.CancelAfter(
+                    TimeSpan.FromSeconds(seconds / 3.0));
+
+                var renewed = await lease.RenewAsync(
+                    attemptId,
+                    leaseToken,
+                    seconds,
+                    deadline.Token);
+
+                if (!renewed)
+                {
+                    workCancellation.Cancel();
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+            when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(
+                exception,
+                "PDF attempt lease renewal failed. AttemptId: {AttemptId}",
+                attemptId);
+
+            workCancellation.Cancel();
         }
     }
 
@@ -655,48 +760,65 @@ public sealed class NotePdfGenerationOrchestrator(
 
     private async Task MarkGenerationFailedAsync(
         Guid noteSubmissionId,
+        Guid attemptId,
+        Guid leaseToken,
         Exception exception)
     {
-        var errorMessage =
-            CreateErrorMessage(
-                exception);
-
         try
         {
-            /*
-             * Takip edilen entity üzerinde başarısız
-             * değişiklik kalmış olabileceği için
-             * doğrudan güncellemeden önce temizlenir.
-             */
             db.ChangeTracker.Clear();
 
-            await db.NoteSubmissions
-                .Where(
-                    x =>
-                        x.Id ==
-                            noteSubmissionId &&
-                        x.Status ==
-                            NoteSubmissionStatus
-                                .PdfGenerating)
-                .ExecuteUpdateAsync(
-                    setters =>
-                        setters
-                            .SetProperty(
-                                x => x.Status,
-                                NoteSubmissionStatus
-                                    .PdfGenerationFailed)
-                            .SetProperty(
-                                x =>
-                                    x.PdfGenerationError,
-                                errorMessage),
-                    CancellationToken.None);
+            using var deadline =
+                new CancellationTokenSource(
+                    TimeSpan.FromSeconds(15));
+
+            var ct = deadline.Token;
+
+            await using var tx =
+                await db.Database.BeginTransactionAsync(ct);
+
+            await attemptLease.LockSubmissionAsync(
+                noteSubmissionId, ct);
+
+            if (!await attemptLease.FenceAsync(
+                attemptId, leaseToken, ct))
+            {
+                return;
+            }
+
+            var attempt =
+                await db.NotePdfGenerationAttempts.SingleAsync(
+                    x => x.Id == attemptId, ct);
+
+            var submission =
+                await db.NoteSubmissions.SingleAsync(
+                    x => x.Id == noteSubmissionId, ct);
+
+            attempt.Status =
+                PdfGenerationAttemptStatus.Failed;
+
+            attempt.CompletedAt = DateTimeOffset.UtcNow;
+            attempt.ErrorCode = "pdf_generation_failed";
+            attempt.LeaseToken = null;
+            attempt.LeaseExpiresAt = null;
+
+            submission.Status =
+                NoteSubmissionStatus.PdfGenerationFailed;
+
+            submission.PdfGenerationError =
+                CreateErrorMessage(exception);
+
+            // Existing GeneratedPdfBlobPath is preserved.
+
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
         }
         catch (Exception updateException)
         {
             logger.LogError(
                 updateException,
-                "Başarısız PDF üretim durumu veritabanına yazılamadı. NoteSubmissionId: {NoteSubmissionId}",
-                noteSubmissionId);
+                "PDF failure could not be persisted. AttemptId: {AttemptId}",
+                attemptId);
         }
     }
 
