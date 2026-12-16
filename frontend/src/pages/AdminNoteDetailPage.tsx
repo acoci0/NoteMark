@@ -16,7 +16,6 @@ import {
 
 import {
   useEffect,
-  useRef,
   useState,
 } from "react";
 
@@ -30,6 +29,8 @@ import {
 } from "axios";
 
 import api from "../api/client";
+import { useAuth } from "../auth/AuthContext";
+import { useAdminPdfAttempt } from "./useAdminPdfAttempt";
 import StatusBadge from "../components/StatusBadge";
 
 import type {
@@ -107,6 +108,11 @@ function DetailRow({
 
 export default function AdminNoteDetailPage() {
   const { id } = useParams();
+  const { admin } = useAuth();
+  return <AdminNoteDetail key={`${admin?.id}:${id}`} id={id} adminId={admin?.id} />;
+}
+
+function AdminNoteDetail({ id, adminId }: { id?: string; adminId?: string }) {
 
   const [
     item,
@@ -177,97 +183,14 @@ export default function AdminNoteDetailPage() {
       null
     );
 
-  const [
-    retryLoading,
-    setRetryLoading,
-  ] = useState(false);
-
-  // J1: a queued request is not evidence that a new PDF exists.
-  const [pdfStatus, setPdfStatus] = useState<{
-    kind: "accepted" | "generating" | "ready" | "failed" | "network";
-    message: string;
-  } | null>(null);
-  const [pdfRefreshLoading, setPdfRefreshLoading] = useState(false);
-  const pdfRequestLock = useRef(false);
-  const pdfAccepted = useRef(false);
-  const pdfObservedRunning = useRef(false);
-  const [pdfLocked, setPdfLocked] = useState(false);
-
-  const pdfLockKey = `notmark:admin:pdf-pending:${id}`;
-
-  const persistPdfLock = (state: "unknown" | "accepted" | "running" | null) => {
-    if (state) {
-      localStorage.setItem(pdfLockKey, state);
-    } else {
-      localStorage.removeItem(pdfLockKey);
-    }
-    pdfRequestLock.current = state !== null;
-    pdfAccepted.current = state === "accepted" || state === "running";
-    pdfObservedRunning.current = state === "running";
-    setPdfLocked(state !== null);
-  };
-
-  const pdfRefreshLock = useRef(false);
-
-  const refreshPdfState = async () => {
-    if (!id || pdfRefreshLock.current) return;
-
-    pdfRefreshLock.current = true;
-    setPdfRefreshLoading(true);
-
+  const pdf = useAdminPdfAttempt(id, adminId, async () => {
     try {
       const { data } = await api.get<AdminNoteDetail>(`/admin/notes/${id}`);
       setItem(data);
-
-      if (
-        pdfAccepted.current &&
-        data.status === "PdfGeneration"
-      ) {
-        persistPdfLock("running");
-      }
-
-      if (
-        pdfAccepted.current &&
-        pdfObservedRunning.current &&
-        (
-          (data.status === "Approved" && data.generatedPdfAvailable) ||
-          data.status === "PdfGenerationFailed"
-        )
-      ) {
-        persistPdfLock(null);
-      }
-
-      if (data.status === "PdfGeneration") {
-        setPdfStatus({
-          kind: "generating",
-          message: "PDF hazırlanıyor. PDF üretimi sürüyor."
-        });
-      } else if (data.status === "Approved" && data.generatedPdfAvailable) {
-        setPdfStatus({
-          kind: "ready",
-          message: "Notun mevcut PDF'si hazır. Bu üretim isteğinin sonucu henüz doğrulanmadı."
-        });
-      } else if (data.status === "PdfGenerationFailed") {
-        setPdfStatus({
-          kind: "failed",
-          message: "Notun mevcut PDF üretim durumu başarısız. Bu isteğin sonucu henüz doğrulanmadı."
-        });
-      } else {
-        setPdfStatus({
-          kind: "network",
-          message: "Sonuç henüz doğrulanmadı. Yeni üretim başlatmadan durumu yenileyin."
-        });
-      }
     } catch {
-      setPdfStatus({
-        kind: "network",
-        message: "Güncel PDF durumu alınamadı. Sonuç henüz doğrulanmadı."
-      });
-    } finally {
-      pdfRefreshLock.current = false;
-      setPdfRefreshLoading(false);
+      // A failed summary refresh cannot change a verified attempt outcome.
     }
-  };
+  });
 
   const load = async () => {
     if (!id) {
@@ -294,17 +217,10 @@ export default function AdminNoteDetailPage() {
   };
 
   useEffect(() => {
-    const pending = localStorage.getItem(pdfLockKey);
-    pdfRequestLock.current = pending !== null;
-    pdfAccepted.current = pending === "accepted" || pending === "running";
-    pdfObservedRunning.current = pending === "running";
-    setPdfLocked(pending !== null);
-    setPdfStatus(pending ? {
-      kind: "network",
-      message: "Önceki üretim isteğinin sonucu henüz doğrulanmadı. Durumu yenileyin."
-    } : null);
     void load();
-  }, [id]);
+    // The page remounts on account or note changes; only the initial load is needed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const previewPdf = async (
     type:
@@ -428,7 +344,7 @@ export default function AdminNoteDetailPage() {
   };
 
   const closeDecision = () => {
-    if (decisionLoading) {
+    if (decisionLoading || pdf.busy) {
       return;
     }
 
@@ -506,6 +422,24 @@ export default function AdminNoteDetailPage() {
         return;
       }
 
+      if (approve && parsedPrice !== null) {
+        if (pdf.locked || pdf.busy || decisionLoading) return;
+        const sent = await pdf.start({
+          type: "approve",
+          reviewNote: reviewNote.trim() || null,
+          salePrice: parsedPrice,
+        });
+        if (sent) {
+          setDecisionMode(null);
+          setReviewNote("");
+          setSalePrice("");
+          setDecisionError(null);
+        } else {
+          setDecisionError("Onay isteği gönderilmedi. İşlem durumunu kontrol edin.");
+        }
+        return;
+      }
+
       setDecisionLoading(true);
       setDecisionError(null);
 
@@ -556,54 +490,11 @@ export default function AdminNoteDetailPage() {
     };
 
   const retryPdfGeneration = async () => {
-    if (
-      !item || retryLoading || pdfRequestLock.current ||
-      localStorage.getItem(pdfLockKey)
-    ) return;
-    const isRegeneration = item.status === "Approved";
-    const confirmed = window.confirm(
-      isRegeneration
-        ? "Mevcut PDF korunarak güncel şablonla yeni PDF üretilecek. Devam edilsin mi?"
-        : "PDF üretimi yeniden başlatılsın mı?"
-    );
-    if (!confirmed) return;
-
-    persistPdfLock("unknown");
-    setPdfStatus(null);
-    setRetryLoading(true);
-    try {
-      // HTTP 202 only says the queue accepted the request, not that PDF is ready.
-      await api.post(`/admin/notes/${item.id}/retry-pdf-generation`);
-      persistPdfLock("accepted");
-      setPdfStatus({ kind: "accepted", message: "İstek alındı. PDF üretimi henüz tamamlanmadı." });
-      await refreshPdfState();
-    } catch (requestError) {
-      const response = isAxiosError<{ currentStatus?: string }>(requestError)
-        ? requestError.response
-        : undefined;
-      const status = response?.status;
-
-      if (status === 401 || status === 403 || status === 404) {
-        persistPdfLock(null);
-        setPdfStatus({
-          kind: "failed",
-          message: "İşlem başarısız. Yetkinizi veya not kaydını kontrol edin."
-        });
-        return;
-      }
-
-      const message = status === 409 &&
-        response?.data?.currentStatus === "PdfGeneration"
-        ? "Sunucuda PDF üretimi sürüyor. Yeni istek göndermeden durumu yenileyin."
-        : status === 409
-        ? "Bu not şu anda yeniden üretime uygun değil. Durumu yenileyip kontrol edin."
-        : status === 503 || status === 429
-          ? "PDF üretim hizmetine ulaşılamadı. Durumu kontrol edip daha sonra deneyin."
-          : "Üretim isteğinin sunucuya ulaşıp ulaşmadığı doğrulanamadı. İsteği tekrarlamadan önce durumu yenileyin.";
-      setPdfStatus({ kind: "network", message });
-    } finally {
-      setRetryLoading(false);
-    }
+    if (!item || pdf.locked || pdf.busy) return;
+    if (!window.confirm(item.status === "Approved"
+      ? "Mevcut PDF korunarak güncel şablonla yeni PDF üretilecek. Devam edilsin mi?"
+      : "PDF üretimi yeniden başlatılsın mı?")) return;
+    await pdf.start({ type: "retry" });
   };
 
   if (loading) {
@@ -1121,27 +1012,21 @@ export default function AdminNoteDetailPage() {
                 <span>{safePdfGenerationMessage(item.pdfGenerationError)}</span>
               </div>
             )}
-            {!pdfStatus && item.status === "PdfGeneration" && (
-              <div role="status">
-                <p>PDF hazırlanıyor.</p>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={pdfRefreshLoading}
-                  onClick={() => void refreshPdfState()}
-                >
-                  Durumu yenile
-                </button>
-              </div>
-            )}
-            {pdfStatus && (
-              <div className="admin-note-pdf-feedback" role="status" data-pdf-state={pdfStatus.kind}>
-                <p>{pdfStatus.message}</p>
-                <button type="button" className="secondary-button" disabled={pdfRefreshLoading}
-                  onClick={() => void refreshPdfState()}>
+            {(pdf.feedback || pdf.locked || item.status === "PdfGeneration" || item.status === "PdfGenerating") && (
+              <div className="admin-note-pdf-feedback" role="status" data-pdf-state={pdf.feedback?.kind ?? "running"}>
+                {pdf.feedback?.approvalConfirmed && <p>Not onaylandı.</p>}
+                <p>{pdf.feedback?.message ?? "PDF hazırlanıyor."}</p>
+                <button type="button" className="secondary-button" disabled={pdf.busy}
+                  onClick={() => void pdf.check()}>
                   <RefreshCw size={16} aria-hidden="true" />
-                  {pdfRefreshLoading ? "Kontrol ediliyor..." : "Durumu yenile"}
+                  {pdf.busy ? "Kontrol ediliyor..." : "İşlem durumunu kontrol et"}
                 </button>
+                {pdf.canResend && (
+                  <button type="button" className="secondary-button" disabled={pdf.busy}
+                    onClick={() => void pdf.resend()}>
+                    Aynı isteği yeniden ilet
+                  </button>
+                )}
               </div>
             )}
           </section>
@@ -1174,6 +1059,7 @@ export default function AdminNoteDetailPage() {
                 <button
                   type="button"
                   className="reject-button"
+                  disabled={pdf.locked || pdf.busy}
                   onClick={() =>
                     openDecision(
                       "reject"
@@ -1187,6 +1073,7 @@ export default function AdminNoteDetailPage() {
                 <button
                   type="button"
                   className="approve-button"
+                  disabled={pdf.locked || pdf.busy}
                   onClick={() =>
                     openDecision(
                       "approve"
@@ -1207,11 +1094,11 @@ export default function AdminNoteDetailPage() {
                 onClick={() =>
                   void retryPdfGeneration()
                 }
-                disabled={retryLoading || pdfLocked || pdfRefreshLoading}
+                disabled={pdf.locked || pdf.busy}
               >
                 <RotateCcw size={17} />
 
-                {retryLoading
+                {pdf.busy
                   ? "Başlatılıyor..."
                   : item.status === "Approved"
                   ? "PDF'i yeniden üret"
@@ -1273,7 +1160,7 @@ export default function AdminNoteDetailPage() {
                   closeDecision
                 }
                 disabled={
-                  decisionLoading
+                  decisionLoading || pdf.busy
                 }
                 aria-label="Kapat"
               >
@@ -1346,7 +1233,7 @@ export default function AdminNoteDetailPage() {
                         )
                       }
                       disabled={
-                        decisionLoading
+                        decisionLoading || pdf.busy
                       }
                     />
 
@@ -1389,7 +1276,7 @@ export default function AdminNoteDetailPage() {
                   )
                 }
                 disabled={
-                  decisionLoading
+                  decisionLoading || pdf.busy
                 }
               />
 
@@ -1412,7 +1299,7 @@ export default function AdminNoteDetailPage() {
                   closeDecision
                 }
                 disabled={
-                  decisionLoading
+                  decisionLoading || pdf.busy
                 }
               >
                 Vazgeç
@@ -1430,7 +1317,7 @@ export default function AdminNoteDetailPage() {
                   void submitDecision()
                 }
                 disabled={
-                  decisionLoading
+                  decisionLoading || pdf.busy
                 }
               >
                 {decisionMode ===
@@ -1440,7 +1327,7 @@ export default function AdminNoteDetailPage() {
                   <X size={17} />
                 )}
 
-                {decisionLoading
+                {decisionLoading || pdf.busy
                   ? "İşleniyor..."
                   : decisionMode ===
                     "approve"
