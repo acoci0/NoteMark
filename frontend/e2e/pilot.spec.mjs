@@ -167,7 +167,10 @@ for (const error of ['response-lost', 'conflict']) {
       const check = page.getByRole('button', { name: 'Durumu tekrar kontrol et' });
       await expect(check).toBeEnabled();
       await page.reload();
-      await page.getByRole('button', { name: 'Not Gönder' }).click();
+      await page.getByRole('button', {
+        name: 'Bekleyen gönderimin durumunu kontrol et',
+        exact: true
+      }).click();
       await expect(page.getByRole('button', { name: "PDF'yi Gönder" })).toHaveCount(0);
       await check.click();
     }
@@ -331,4 +334,168 @@ test('A1: Yeni talep aç ayrı eylemdir, başarıdan sonra temiz form', async ({
   await page.getByRole('button', { name: 'Yeni talep aç' }).click();
   await expect(page.getByPlaceholder('Örn. Analiz II')).toHaveValue('');
   await expect(page.getByPlaceholder('Örn. İntegral Teknikleri')).toHaveValue('');
+});
+
+test('PDF SECURITY: iki sekme eşzamanlı gönderimde tek POST', async ({ page, context }) => {
+  let posts = 0;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+
+  const options = {
+    upload: async route => {
+      posts++;
+      await gate;
+      return route.abort('connectionreset');
+    },
+    attempts: route => body(route, { state: 'unknown' }),
+  };
+
+  await setup(page, options);
+  const second = await context.newPage();
+  await setup(second, options);
+
+  const firstModal = await pickPdf(page);
+  const secondModal = await pickPdf(second);
+
+  try {
+    await Promise.all([
+      firstModal.getByRole('button', { name: "PDF'yi Gönder" }).click(),
+      secondModal.getByRole('button', { name: "PDF'yi Gönder" }).click(),
+    ]);
+
+    await expect.poll(() => posts).toBe(1);
+
+    await expect.poll(async () => {
+      const a = await firstModal.getByRole('button', {
+        name: "PDF'yi Gönder"
+      }).count();
+      const b = await secondModal.getByRole('button', {
+        name: "PDF'yi Gönder"
+      }).count();
+      return a + b;
+    }).toBe(0);
+  } finally {
+    release();
+  }
+
+  await expect(firstModal.getByRole('button', {
+    name: 'Durumu tekrar kontrol et'
+  })).toBeEnabled();
+
+  expect(posts).toBe(1);
+});
+
+test('PDF SECURITY: eski aktif kayıt yeni denemenin başarı kanıtı değildir', async ({ page }) => {
+  let posts = 0;
+  let checks = 0;
+  let active = false;
+  let key;
+
+  await setup(page, {
+    board: route => body(route, [{
+      ...requestBase,
+      hasActiveSubmission: active,
+    }]),
+    upload: route => {
+      posts++;
+      key = route.request().headers()['idempotency-key'];
+      active = true;
+      return route.abort('connectionreset');
+    },
+    attempts: route => {
+      checks++;
+      expect(route.request().url()).toContain(
+        `/${requestBase.id}/${key}`
+      );
+      return body(route, { state: 'unknown' });
+    },
+  });
+
+  const modal = await pickPdf(page);
+  await modal.getByRole('button', {
+    name: "PDF'yi Gönder"
+  }).click();
+
+  await expect(modal.getByRole('button', {
+    name: 'Durumu tekrar kontrol et'
+  })).toBeEnabled();
+
+  await page.reload();
+
+  const card = page.locator('article.marketplace-card');
+
+  await expect(card).not.toContainText('Not gönderildi');
+
+  await card.getByRole('button', {
+    name: /durum/i
+  }).click();
+
+  await modal.getByRole('button', {
+    name: 'Durumu tekrar kontrol et'
+  }).click();
+
+  await expect(modal.getByRole('alert')).toContainText(
+    'henüz doğrulanmadı'
+  );
+
+  await expect(modal.getByRole('button', {
+    name: "PDF'yi Gönder"
+  })).toHaveCount(0);
+
+  expect(posts).toBe(1);
+  expect(checks).toBe(2);
+});
+
+test('PDF SECURITY: ilk POST sürerken erken kontrol ve tekrar gönderim engellenir', async ({ page }) => {
+  let posts = 0;
+  let checks = 0;
+  let release;
+
+  const gate = new Promise(resolve => { release = resolve; });
+
+  await setup(page, {
+    upload: async route => {
+      posts++;
+      await gate;
+      return body(route, uploaded, 202);
+    },
+    attempts: route => {
+      checks++;
+      return body(route, { state: 'unknown' });
+    },
+  });
+
+  const modal = await pickPdf(page);
+
+  try {
+    await modal.getByRole('button', {
+      name: "PDF'yi Gönder"
+    }).click();
+
+    await expect.poll(() => posts).toBe(1);
+
+    await expect(modal.getByRole('button', {
+      name: 'Durumu tekrar kontrol et'
+    }).and(modal.locator(':enabled'))).toHaveCount(0);
+
+    await expect(modal.getByRole('button', {
+      name: 'Bekleyen denemeyi kapat'
+    }).and(modal.locator(':enabled'))).toHaveCount(0);
+
+    await expect(modal.getByRole('button', {
+      name: "PDF'yi Gönder"
+    })).toHaveCount(0);
+
+    expect(checks).toBe(0);
+  } finally {
+    release();
+  }
+
+  await expect(modal).toHaveCount(0);
+
+  await expect(page.locator('article.marketplace-card'))
+    .toContainText('Not gönderildi');
+
+  expect(posts).toBe(1);
+  expect(checks).toBe(0);
 });
