@@ -1,0 +1,65 @@
+name: NotMark Student PDF Acceptance (no deploy)
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: student-pdf-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  acceptance:
+    if: ${{ github.event.pull_request.number == 34 && github.event.pull_request.head.repo.full_name == 'acoci0/NoteMark' && github.head_ref == 'fix/notmark-j1j2-student-20261216' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: notmark_regression
+          POSTGRES_PASSWORD: notmark-ci-local-only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d notmark_regression"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build API
+        run: dotnet build backend/NotMarket.Api -c Release
+      - name: Install locked frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund --prefer-offline --fetch-retries=1 --fetch-timeout=45000
+      - name: Install selected browser engine
+        working-directory: frontend
+        env:
+          QA_BROWSER: ${{ matrix.browser }}
+        run: npx playwright install --with-deps "$QA_BROWSER"
+      - name: Student PDF real API, PostgreSQL and browser acceptance
+        env:
+          NOTMARK_QA_REAL_BROWSER: '1'
+          NOTMARK_QA_BROWSER: ${{ matrix.browser }}
+        run: |
+          command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+          python3 -u tests/smoke_pilot.py
