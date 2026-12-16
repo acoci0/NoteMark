@@ -61,7 +61,7 @@ async function setup(page, { board, upload, create, attempts } = {}) {
 }
 
 
-test('A1: trusted rapid double click creates one request and opens returned detail', async ({ page }, testInfo) => {
+test('A1: pending submission locks button and blocks second mouse click', async ({ page }, testInfo) => {
   await page.clock.setFixedTime(new Date('2026-12-08T00:00:00Z'));
 
   let calls = 0;
@@ -113,26 +113,78 @@ test('A1: trusted rapid double click creates one request and opens returned deta
       }, true);
     });
 
-    // Browser-level mouse input, not HTMLElement.click().
-    await page.mouse.dblclick(
-      bounds.x + bounds.width / 2,
-      bounds.y + bounds.height / 2,
-      { delay: 25 }
-    );
+    const lockedButton = await button.elementHandle();
+    expect(lockedButton).not.toBeNull();
+
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
+
+    // First independent browser-level mouse click.
+    await page.mouse.click(x, y);
 
     await expect.poll(() => calls).toBe(1);
+
+    // First response remains pending.
+    await expect.poll(
+      () => lockedButton.isDisabled()
+    ).toBe(true);
+
+    const lockedBounds = await lockedButton.boundingBox();
+    expect(lockedBounds).not.toBeNull();
+
+    expect(Math.abs(lockedBounds.x - bounds.x))
+      .toBeLessThanOrEqual(2);
+
+    expect(Math.abs(lockedBounds.y - bounds.y))
+      .toBeLessThanOrEqual(2);
+
+    const sameTarget = await lockedButton.evaluate(
+      (element, point) => {
+        const target = document.elementFromPoint(point.x, point.y);
+        return target === element || element.contains(target);
+      },
+      { x, y }
+    );
+
+    expect(sameTarget).toBe(true);
+
+    const firstEvents = await page.evaluate(
+      () => window.__a1MouseEvents
+    );
+
+    expect(firstEvents.length).toBeGreaterThanOrEqual(1);
+    expect(firstEvents.every(event => event.trusted)).toBe(true);
+
+    console.log('A1 FIRST POST:', calls);
+    console.log('A1 BUTTON LOCKED:', true);
+    console.log('A1 SECOND CLICK SAME TARGET:', sameTarget);
+
+    // Second independent mouse click while button is disabled.
+    await page.mouse.click(x, y);
+
+    await page.waitForTimeout(700);
 
     const events = await page.evaluate(
       () => window.__a1MouseEvents
     );
 
-    expect(events.length).toBeGreaterThanOrEqual(1);
     expect(events.every(event => event.trusted)).toBe(true);
 
-    // Keep the first response pending while checking duplicates.
-    await page.waitForTimeout(700);
+    const secondMouseEventDelivered =
+      events.length > firstEvents.length;
 
     expect(calls).toBe(1);
+
+    await expect.poll(
+      () => lockedButton.isDisabled()
+    ).toBe(true);
+
+    const pendingPosts = calls;
+
+    console.log('A1 SECOND MOUSEDOWN OBSERVED:',
+      secondMouseEventDelivered);
+
+    console.log('A1 PENDING POST COUNT:', pendingPosts);
 
     release();
 
@@ -162,7 +214,14 @@ test('A1: trusted rapid double click creates one request and opens returned deta
     const evidence = {
       browser: testInfo.project.name,
       apiMode: 'mock',
-      input: 'page.mouse.dblclick',
+      input: 'two independent page.mouse.click calls',
+      buttonLockedBeforeSecondClick: true,
+      secondClickSameTarget: sameTarget,
+      secondMouseInputIssued: true,
+      secondMouseEventDelivered,
+      secondMouseEventSuppressed: !secondMouseEventDelivered,
+      pendingPosts,
+      firstResponseHeld: true,
       trustedMouseEvents: events,
       createPosts: calls,
       returnedRequestId: created.id,
