@@ -188,29 +188,83 @@ export default function AdminNoteDetailPage() {
     message: string;
   } | null>(null);
   const [pdfRefreshLoading, setPdfRefreshLoading] = useState(false);
-  const pdfBaselineRef = useRef<{ generatedAt: string | null; attempts: number } | null>(null);
+  const pdfRequestLock = useRef(false);
+  const pdfAccepted = useRef(false);
+  const pdfObservedRunning = useRef(false);
+  const [pdfLocked, setPdfLocked] = useState(false);
+
+  const pdfLockKey = `notmark:admin:pdf-pending:${id}`;
+
+  const persistPdfLock = (state: "unknown" | "accepted" | "running" | null) => {
+    if (state) {
+      localStorage.setItem(pdfLockKey, state);
+    } else {
+      localStorage.removeItem(pdfLockKey);
+    }
+    pdfRequestLock.current = state !== null;
+    pdfAccepted.current = state === "accepted" || state === "running";
+    pdfObservedRunning.current = state === "running";
+    setPdfLocked(state !== null);
+  };
+
+  const pdfRefreshLock = useRef(false);
 
   const refreshPdfState = async () => {
-    if (!id) return;
+    if (!id || pdfRefreshLock.current) return;
+
+    pdfRefreshLock.current = true;
     setPdfRefreshLoading(true);
+
     try {
       const { data } = await api.get<AdminNoteDetail>(`/admin/notes/${id}`);
       setItem(data);
-      const baseline = pdfBaselineRef.current;
-      if (baseline) {
-        if (data.status === "PdfGenerationFailed") {
-          setPdfStatus({ kind: "failed", message: "PDF üretimi başarısız oldu. Nedeni kontrol edip yeniden deneyin." });
-        } else if (data.status === "Approved" && data.generatedPdfAvailable && data.pdfGeneratedAt && data.pdfGeneratedAt !== baseline.generatedAt) {
-          setPdfStatus({ kind: "ready", message: "Yeni PDF hazır. NotMark PDF düğmesinden açabilirsiniz." });
-        } else if (data.status === "PdfGeneration") {
-          setPdfStatus({ kind: "generating", message: "PDF üretimi sürüyor. Son durumu kontrol etmek için Durumu yenile'yi kullanın." });
-        } else {
-          setPdfStatus({ kind: "accepted", message: "Üretim isteği kabul edildi. Yeni PDF'nin hazır olduğu henüz doğrulanmadı." });
-        }
+
+      if (
+        pdfAccepted.current &&
+        data.status === "PdfGeneration"
+      ) {
+        persistPdfLock("running");
+      }
+
+      if (
+        pdfAccepted.current &&
+        pdfObservedRunning.current &&
+        (
+          (data.status === "Approved" && data.generatedPdfAvailable) ||
+          data.status === "PdfGenerationFailed"
+        )
+      ) {
+        persistPdfLock(null);
+      }
+
+      if (data.status === "PdfGeneration") {
+        setPdfStatus({
+          kind: "generating",
+          message: "PDF hazırlanıyor. PDF üretimi sürüyor."
+        });
+      } else if (data.status === "Approved" && data.generatedPdfAvailable) {
+        setPdfStatus({
+          kind: "ready",
+          message: "Notun mevcut PDF'si hazır. Bu üretim isteğinin sonucu henüz doğrulanmadı."
+        });
+      } else if (data.status === "PdfGenerationFailed") {
+        setPdfStatus({
+          kind: "failed",
+          message: "Notun mevcut PDF üretim durumu başarısız. Bu isteğin sonucu henüz doğrulanmadı."
+        });
+      } else {
+        setPdfStatus({
+          kind: "network",
+          message: "Sonuç henüz doğrulanmadı. Yeni üretim başlatmadan durumu yenileyin."
+        });
       }
     } catch {
-      setPdfStatus({ kind: "network", message: "Güncel PDF durumu alınamadı. Yeni bir üretim isteği göndermeden durumu yenileyin." });
+      setPdfStatus({
+        kind: "network",
+        message: "Güncel PDF durumu alınamadı. Sonuç henüz doğrulanmadı."
+      });
     } finally {
+      pdfRefreshLock.current = false;
       setPdfRefreshLoading(false);
     }
   };
@@ -240,6 +294,15 @@ export default function AdminNoteDetailPage() {
   };
 
   useEffect(() => {
+    const pending = localStorage.getItem(pdfLockKey);
+    pdfRequestLock.current = pending !== null;
+    pdfAccepted.current = pending === "accepted" || pending === "running";
+    pdfObservedRunning.current = pending === "running";
+    setPdfLocked(pending !== null);
+    setPdfStatus(pending ? {
+      kind: "network",
+      message: "Önceki üretim isteğinin sonucu henüz doğrulanmadı. Durumu yenileyin."
+    } : null);
     void load();
   }, [id]);
 
@@ -493,7 +556,10 @@ export default function AdminNoteDetailPage() {
     };
 
   const retryPdfGeneration = async () => {
-    if (!item || retryLoading) return;
+    if (
+      !item || retryLoading || pdfRequestLock.current ||
+      localStorage.getItem(pdfLockKey)
+    ) return;
     const isRegeneration = item.status === "Approved";
     const confirmed = window.confirm(
       isRegeneration
@@ -502,20 +568,34 @@ export default function AdminNoteDetailPage() {
     );
     if (!confirmed) return;
 
-    pdfBaselineRef.current = {
-      generatedAt: item.pdfGeneratedAt ?? null,
-      attempts: item.pdfGenerationAttemptCount,
-    };
+    persistPdfLock("unknown");
     setPdfStatus(null);
     setRetryLoading(true);
     try {
       // HTTP 202 only says the queue accepted the request, not that PDF is ready.
       await api.post(`/admin/notes/${item.id}/retry-pdf-generation`);
-      setPdfStatus({ kind: "accepted", message: "PDF üretim isteği kabul edildi; henüz tamamlanmadı." });
+      persistPdfLock("accepted");
+      setPdfStatus({ kind: "accepted", message: "İstek alındı. PDF üretimi henüz tamamlanmadı." });
       await refreshPdfState();
     } catch (requestError) {
-      const status = isAxiosError(requestError) ? requestError.response?.status : undefined;
-      const message = status === 409
+      const response = isAxiosError<{ currentStatus?: string }>(requestError)
+        ? requestError.response
+        : undefined;
+      const status = response?.status;
+
+      if (status === 401 || status === 403 || status === 404) {
+        persistPdfLock(null);
+        setPdfStatus({
+          kind: "failed",
+          message: "İşlem başarısız. Yetkinizi veya not kaydını kontrol edin."
+        });
+        return;
+      }
+
+      const message = status === 409 &&
+        response?.data?.currentStatus === "PdfGeneration"
+        ? "Sunucuda PDF üretimi sürüyor. Yeni istek göndermeden durumu yenileyin."
+        : status === 409
         ? "Bu not şu anda yeniden üretime uygun değil. Durumu yenileyip kontrol edin."
         : status === 503 || status === 429
           ? "PDF üretim hizmetine ulaşılamadı. Durumu kontrol edip daha sonra deneyin."
@@ -1042,7 +1122,17 @@ export default function AdminNoteDetailPage() {
               </div>
             )}
             {!pdfStatus && item.status === "PdfGeneration" && (
-              <p role="status">PDF üretimi devam ediyor. Hazır olması için durumu yenileyin.</p>
+              <div role="status">
+                <p>PDF hazırlanıyor.</p>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={pdfRefreshLoading}
+                  onClick={() => void refreshPdfState()}
+                >
+                  Durumu yenile
+                </button>
+              </div>
             )}
             {pdfStatus && (
               <div className="admin-note-pdf-feedback" role="status" data-pdf-state={pdfStatus.kind}>
@@ -1117,9 +1207,7 @@ export default function AdminNoteDetailPage() {
                 onClick={() =>
                   void retryPdfGeneration()
                 }
-                disabled={
-                  retryLoading
-                }
+                disabled={retryLoading || pdfLocked || pdfRefreshLoading}
               >
                 <RotateCcw size={17} />
 

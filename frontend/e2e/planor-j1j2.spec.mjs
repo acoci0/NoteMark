@@ -52,8 +52,11 @@ test('J1: 202 kabulü tamamlandı demek değildir; sürüyor ve yeni PDF hazır 
   await expect(page.locator('[data-pdf-state="generating"]')).toContainText('üretimi sürüyor');
   expect(posts).toBe(1);
   await page.getByRole('button',{name:'Durumu yenile'}).click();
-  await expect(page.locator('[data-pdf-state="ready"]')).toContainText('Yeni PDF hazır');
+  await expect(page.locator('[data-pdf-state="ready"]')).toContainText('Bu üretim isteğinin sonucu henüz doğrulanmadı');
   expect(posts).toBe(1);
+  await expect(page.getByRole('button', {
+    name: "PDF'i yeniden üret"
+  })).toBeEnabled();
 });
 
 test('J1: POST 503 durumunda tekrar üretim başarı ilanı yapılmaz',async ({page})=>{
@@ -69,4 +72,292 @@ test('J2: ham hata yolu ve URL arayüze sızdırılmaz; beklenmeyen hata genel m
   await expect(page.locator('.admin-note-pdf-error')).toContainText('sunucu kayıtlarını');
   await expect(page.locator('body')).not.toContainText('/private/notmark');
   await expect(page.locator('body')).not.toContainText('internal.example.test');
+});
+
+
+test('J1: lost response blocks duplicate PDF generation', async ({page}) => {
+  let posts = 0;
+  let gets = 0;
+
+  await setup(page, {
+    get: (_route, send) => {
+      gets++;
+      return send(seed);
+    },
+    post: route => {
+      posts++;
+      return route.abort('failed');
+    }
+  });
+
+  const retry = page.getByRole('button', {
+    name: 'PDF üretimini tekrar dene'
+  });
+
+  await retry.click();
+
+  await expect(page.locator('[data-pdf-state="network"]'))
+    .toBeVisible();
+
+  await expect(retry).toBeDisabled();
+
+  const before = gets;
+
+  await page.getByRole('button', {
+    name: 'Durumu yenile'
+  }).click();
+
+  await expect.poll(() => gets).toBe(before + 1);
+  await expect(retry).toBeDisabled();
+
+  expect(posts).toBe(1);
+});
+
+test('J1: delayed response and double click send one POST', async ({page}) => {
+  let posts = 0;
+
+  await setup(page, {
+    post: async (_route, send) => {
+      posts++;
+      await new Promise(resolve => setTimeout(resolve, 800));
+      return send({status: 'PdfGeneration'}, 202);
+    }
+  });
+
+  const retry = page.getByRole('button', {
+    name: 'PDF üretimini tekrar dene'
+  });
+
+  await retry.dblclick();
+  await expect(retry).toBeDisabled();
+
+  await expect(page.locator('[data-pdf-state]')).toBeVisible();
+
+  expect(posts).toBe(1);
+});
+
+
+test('J1: existing PDF is not attempt success', async ({page}) => {
+  let posts = 0;
+  let gets = 0;
+
+  const existing = {
+    ...seed,
+    status: 'Approved',
+    generatedPdfAvailable: true,
+    pdfGeneratedAt: '2026-12-07T15:00:00Z'
+  };
+
+  await setup(page, {
+    get: (_route, send) => {
+      gets++;
+      return send(existing);
+    },
+    post: route => {
+      posts++;
+      return route.abort('failed');
+    }
+  });
+
+  const retry = page.getByRole('button', {
+    name: "PDF'i yeniden üret"
+  });
+
+  await retry.click();
+
+  await expect(page.locator('[data-pdf-state="network"]'))
+    .toBeVisible();
+
+  const before = gets;
+
+  await page.getByRole('button', {
+    name: 'Durumu yenile'
+  }).click();
+
+  await expect(page.locator('[data-pdf-state="ready"]'))
+    .toContainText('Bu üretim isteğinin sonucu henüz doğrulanmadı');
+
+  await expect(retry).toBeDisabled();
+
+  expect(posts).toBe(1);
+  expect(gets).toBe(before + 1);
+});
+
+test('J1: conflict is checked without another POST', async ({page}) => {
+  let posts = 0;
+  let gets = 0;
+
+  await setup(page, {
+    get: (_route, send) => {
+      gets++;
+      return send({
+        ...seed,
+        status: posts ? 'PdfGeneration' : 'PdfGenerationFailed'
+      });
+    },
+    post: (_route, send) => {
+      posts++;
+      return send({
+        currentStatus: 'PdfGeneration',
+        message: '/private/internal.pdf'
+      }, 409);
+    }
+  });
+
+  await page.getByRole('button', {
+    name: 'PDF üretimini tekrar dene'
+  }).click();
+
+  await expect(page.locator('[data-pdf-state="network"]'))
+    .toBeVisible();
+
+  const before = gets;
+
+  await page.getByRole('button', {
+    name: 'Durumu yenile'
+  }).click();
+
+  await expect(page.locator('[data-pdf-state="generating"]'))
+    .toBeVisible();
+
+  await expect(page.locator('body'))
+    .not.toContainText('/private/internal.pdf');
+
+  expect(posts).toBe(1);
+  expect(gets).toBe(before + 1);
+});
+
+
+test('J1: uncertain attempt survives page reload', async ({page}) => {
+  let posts = 0;
+  let gets = 0;
+
+  await setup(page, {
+    get: (_route, send) => {
+      gets++;
+      return send(seed);
+    },
+    post: route => {
+      posts++;
+      return route.abort('failed');
+    }
+  });
+
+  await page.getByRole('button', {
+    name: 'PDF üretimini tekrar dene'
+  }).click();
+
+  await expect(page.locator('[data-pdf-state="network"]'))
+    .toBeVisible();
+
+  await page.reload();
+
+  await expect(page.getByRole('button', {
+    name: 'PDF üretimini tekrar dene'
+  })).toBeDisabled();
+
+  await expect(page.locator('[data-pdf-state="network"]'))
+    .toContainText('henüz doğrulanmadı');
+
+  const before = gets;
+
+  await page.getByRole('button', {
+    name: 'Durumu yenile'
+  }).click();
+
+  await expect.poll(() => gets).toBe(before + 1);
+
+  await expect(page.getByRole('button', {
+    name: 'PDF üretimini tekrar dene'
+  })).toBeDisabled();
+
+  expect(posts).toBe(1);
+});
+
+test('J1: definite 403 rejection releases lock', async ({page}) => {
+  let posts = 0;
+
+  await setup(page, {
+    post: (_route, send) => {
+      posts++;
+      return send({message:'/private/internal.pdf'},403);
+    }
+  });
+
+  const retry = page.getByRole('button', {
+    name: 'PDF üretimini tekrar dene'
+  });
+
+  await retry.click();
+
+  await expect(page.locator('[data-pdf-state="failed"]'))
+    .toContainText('İşlem başarısız');
+
+  await expect(retry).toBeEnabled();
+  await expect(page.locator('body'))
+    .not.toContainText('/private/internal.pdf');
+
+  expect(posts).toBe(1);
+
+  await retry.click();
+
+  await expect.poll(() => posts).toBe(2);
+  await expect(retry).toBeEnabled();
+});
+
+
+test('J1: accepted attempt with terminal failure allows retry', async ({page}) => {
+  let posts = 0;
+  let gets = 0;
+  let status = 'PdfGenerationFailed';
+
+  await setup(page, {
+    get: (_route, send) => {
+      gets++;
+      return send({...seed, status});
+    },
+    post: (_route, send) => {
+      posts++;
+      return send({status:'PdfGeneration'},202);
+    }
+  });
+
+  const retry = page.getByRole('button', {
+    name:'PDF üretimini tekrar dene'
+  });
+
+  const before = gets;
+
+  await retry.click();
+
+  await expect(page.locator('[data-pdf-state="failed"]'))
+    .toContainText('henüz doğrulanmadı');
+
+  // An old terminal state must not unlock the request.
+  await expect(retry).toBeDisabled();
+  expect(posts).toBe(1);
+  expect(gets).toBe(before + 1);
+
+  status = 'PdfGeneration';
+
+  await page.getByRole('button', {
+    name:'Durumu yenile'
+  }).click();
+
+  await expect(page.locator('[data-pdf-state="generating"]'))
+    .toBeVisible();
+
+  status = 'PdfGenerationFailed';
+
+  await page.getByRole('button', {
+    name:'Durumu yenile'
+  }).click();
+
+  await expect(page.locator('[data-pdf-state="failed"]'))
+    .toBeVisible();
+
+  await expect(retry).toBeEnabled();
+
+  expect(posts).toBe(1);
+  expect(gets).toBe(before + 3);
 });
