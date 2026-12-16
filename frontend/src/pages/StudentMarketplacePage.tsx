@@ -50,6 +50,16 @@ function pendingKey(studentId: string, requestId: string) {
   return `notmark:pdf-attempt:${studentId}:${requestId}`;
 }
 
+function readAttempt(scope: string) {
+  return localStorage.getItem(scope) || sessionStorage.getItem(scope);
+}
+
+function clearAttempt(scope: string, key: string) {
+  for (const storage of [localStorage, sessionStorage]) {
+    if (storage.getItem(scope) === key) storage.removeItem(scope);
+  }
+}
+
 function newAttemptKey() {
   if (crypto.randomUUID) return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -111,6 +121,49 @@ export default function StudentMarketplacePage() {
     submitting,
     setSubmitting,
   ] = useState(false);
+
+  const [, setPendingRevision] = useState(0);
+
+  useEffect(() => {
+    const refreshPending = (event: StorageEvent) => {
+      if (event.key?.startsWith("notmark:pdf-attempt:")) {
+        setPendingRevision((value) => value + 1);
+      }
+    };
+    window.addEventListener("storage", refreshPending);
+    return () => window.removeEventListener("storage", refreshPending);
+  }, []);
+
+  const storedAttempt = (requestId: string) =>
+    student
+      ? readAttempt(pendingKey(student.id, requestId))
+      : null;
+
+  useEffect(() => {
+    if (!student || !navigator.locks) return;
+
+    const prefix = `notmark:pdf-attempt:${student.id}:`;
+    const scopes = Object.keys(sessionStorage)
+      .filter((scope) => scope.startsWith(prefix));
+
+    for (const scope of scopes) {
+      void navigator.locks.request(
+        scope, { ifAvailable: true }, (lock) => {
+          if (!lock) return;
+          const legacy = sessionStorage.getItem(scope);
+          const current = localStorage.getItem(scope);
+
+          if (legacy && (!current || current === legacy)) {
+            localStorage.setItem(scope, legacy);
+            sessionStorage.removeItem(scope);
+            setPendingRevision((value) => value + 1);
+          }
+        }
+      ).catch(() => {
+        // Keep the legacy key if migration cannot complete.
+      });
+    }
+  }, [student]);
 
   const [priorityFilter, setPriorityFilter] = useState<NoteRequestPriority | "All">("All");
   const [boardError, setBoardError] = useState("");
@@ -207,13 +260,16 @@ export default function StudentMarketplacePage() {
   }, [success]);
 
   const openUpload = (request: MarketplaceNoteRequest) => {
-    if (request.hasActiveSubmission || !student || uploadAbortRef.current) return;
-    const key = sessionStorage.getItem(pendingKey(student.id, request.id));
+    if (!student || uploadAbortRef.current) return;
+    const key = readAttempt(pendingKey(student.id, request.id));
+    if (request.hasActiveSubmission && !key) return;
     setPendingAttempt(key);
     setSelectedRequest(request);
     setTitle(`${request.courseName} - ${request.topic}`);
     setPdfFile(null);
-    setError(key ? "Önceki gönderimin sonucu henüz doğrulanmadı." : "");
+    setError(key
+      ? "Önceki gönderimin sonucu henüz doğrulanmadı. Yeniden yüklemeden önce durumu kontrol edin. Gerekirse PDF dosyasını yeniden seçmeniz istenecektir."
+      : "");
     setSuccess("");
   };
 
@@ -242,6 +298,89 @@ export default function StudentMarketplacePage() {
     }
   };
 
+  const pendingOutsideBoard = student
+    ? [...new Set([
+        ...Object.keys(localStorage),
+        ...Object.keys(sessionStorage),
+      ])]
+        .filter((scope) =>
+          scope.startsWith(`notmark:pdf-attempt:${student.id}:`))
+        .flatMap((scope) => {
+          const requestId = scope.slice(
+            `notmark:pdf-attempt:${student.id}:`.length);
+          const visible = activeRequests.some(
+            (request) => request.id === requestId);
+          const keys = [...new Set([
+            localStorage.getItem(scope),
+            sessionStorage.getItem(scope),
+          ].filter((key): key is string => Boolean(key)))];
+
+          return keys
+            .filter((key) => !visible || key !== readAttempt(scope))
+            .map((key) => ({ requestId, key }));
+        })
+    : [];
+
+  const [recoveryMessage, setRecoveryMessage] = useState("");
+
+  useEffect(() => {
+    setRecoveryMessage("");
+  }, [student?.id]);
+
+  const recoverOutsideBoard = async (
+    requestId: string, key: string,
+  ) => {
+    if (!student || uploadAbortRef.current || !navigator.locks) return;
+
+    const scope = pendingKey(student.id, requestId);
+    const action = beginUploadAction();
+
+    try {
+      await navigator.locks.request(
+        scope, { ifAvailable: true }, async (lock) => {
+          if (action.signal.aborted) return;
+
+          if (!lock) {
+            setRecoveryMessage("Gönderim işleniyor. Daha sonra tekrar kontrol edin.");
+            return;
+          }
+
+          if (![localStorage.getItem(scope),
+                sessionStorage.getItem(scope)].includes(key)) {
+            setPendingRevision((value) => value + 1);
+            return;
+          }
+
+          const { data } = await studentApi.get<UploadAttemptStatus>(
+            `/student/note-submissions/attempts/${requestId}/${key}`,
+            { signal: action.signal }
+          );
+
+          if (action.signal.aborted) return;
+
+          if (data.state === "saved" && data.submission?.id &&
+              data.submission.requestId === requestId) {
+            clearAttempt(scope, key);
+            setRecoveryMessage("Bekleyen gönderimin kaydedildiği doğrulandı.");
+          } else if (data.state === "failed") {
+            clearAttempt(scope, key);
+            setRecoveryMessage("Bekleyen gönderimin kaydedilmediği doğrulandı.");
+          } else {
+            setRecoveryMessage("Gönderimin sonucu henüz doğrulanmadı.");
+          }
+
+          setPendingRevision((value) => value + 1);
+        }
+      );
+    } catch {
+      if (!action.signal.aborted) {
+        setRecoveryMessage("Durum doğrulanamadı. Tekrar kontrol edin.");
+      }
+    } finally {
+      finishUploadAction(action);
+    }
+  };
+
   const reconcile = async (
     request: MarketplaceNoteRequest, studentId: string, key: string,
     action: AbortController, close: boolean, failureMessage?: string,
@@ -254,11 +393,13 @@ export default function StudentMarketplacePage() {
         : await studentApi.get<UploadAttemptStatus>(url, config);
       if (action.signal.aborted) return;
       if (data.state === "saved" && data.submission?.id && data.submission.requestId === request.id) {
-        confirmUpload(request, studentId, data.submission);
+        confirmUpload(request, studentId, key, data.submission);
         return;
       }
       if (data.state === "failed") {
-        sessionStorage.removeItem(pendingKey(studentId, request.id));
+        if (readAttempt(pendingKey(studentId, request.id)) === key) {
+          clearAttempt(pendingKey(studentId, request.id), key);
+        }
         setPendingAttempt(null);
         setError(failureMessage || "Önceki deneme kaydedilmedi. Dosyanızla yeniden gönderebilirsiniz.");
         return;
@@ -272,9 +413,12 @@ export default function StudentMarketplacePage() {
   };
 
   const confirmUpload = (
-    request: MarketplaceNoteRequest, studentId: string, submission: StudentNoteSubmissionCreated,
+    request: MarketplaceNoteRequest, studentId: string, key: string,
+    submission: StudentNoteSubmissionCreated,
   ) => {
-    sessionStorage.removeItem(pendingKey(studentId, request.id));
+    if (readAttempt(pendingKey(studentId, request.id)) === key) {
+      clearAttempt(pendingKey(studentId, request.id), key);
+    }
     setPendingAttempt(null);
     setConfirmedRequests((current) => new Map(current).set(request.id, Date.now() + 45_000));
     setSuccess(`${request.courseName} talebi için not gönderildi. Durum: ${submission.status}.`);
@@ -288,7 +432,38 @@ export default function StudentMarketplacePage() {
     if (!selectedRequest || !student || !pendingAttempt || uploadAbortRef.current) return;
     const action = beginUploadAction();
     try {
-      await reconcile(selectedRequest, student.id, pendingAttempt, action, close);
+      if (!navigator.locks) {
+        setError("Güvenli durum kontrolü için güncel bir tarayıcı kullanın.");
+        return;
+      }
+
+      const request = selectedRequest;
+      const studentId = student.id;
+      const key = pendingAttempt;
+      const scope = pendingKey(studentId, request.id);
+
+      await navigator.locks.request(
+        scope,
+        { ifAvailable: true },
+        async (lock) => {
+          if (action.signal.aborted) return;
+
+          if (!lock) {
+            setError("Gönderim başka bir sekmede işleniyor. Durumu daha sonra kontrol edin.");
+            return;
+          }
+
+          const current = readAttempt(scope);
+
+          if (current && current !== key) {
+            setPendingAttempt(current);
+            setError("Bekleyen deneme değişti. Güncel denemenin durumunu kontrol edin.");
+            return;
+          }
+
+          await reconcile(request, studentId, key, action, close);
+        }
+      );
     } finally {
       finishUploadAction(action);
     }
@@ -299,41 +474,118 @@ export default function StudentMarketplacePage() {
     if (!selectedRequest || !student || uploadAbortRef.current || pendingAttempt) return;
     const request = selectedRequest;
     const studentId = student.id;
-    if (sessionStorage.getItem(pendingKey(studentId, request.id))) return;
+    const existingKey = readAttempt(pendingKey(studentId, request.id));
+    if (existingKey) {
+      setPendingAttempt(existingKey);
+      setError("Bekleyen gönderimin sonucu henüz doğrulanmadı. Durumu tekrar kontrol edin.");
+      return;
+    }
     if (!title.trim()) { setError("Not başlığını girin."); return; }
     const fileError = validateUploadPdf(pdfFile);
     if (fileError) { setError(fileError); return; }
     if (!pdfFile) return;
 
-    const key = newAttemptKey();
-    // Persist exactly the opaque key, not the title or document. Closing the
-    // modal or reloading must not allow another POST while the result is unknown.
-    sessionStorage.setItem(pendingKey(studentId, request.id), key);
-    setPendingAttempt(key);
-    setSuccess("");
     const action = beginUploadAction();
+    let key = "";
     try {
-      const form = new FormData();
-      form.append("RequestId", request.id);
-      form.append("Title", title.trim());
-      form.append("Document", pdfFile);
-      const { data } = await studentApi.post<StudentNoteSubmissionCreated>(
-        "/student/note-submissions", form, {
-          signal: action.signal, headers: { "Idempotency-Key": key },
-        },
+      if (!navigator.locks) {
+        setError("Güvenli gönderim için güncel bir tarayıcı kullanın.");
+        return;
+      }
+
+      const scope = pendingKey(studentId, request.id);
+
+      await navigator.locks.request(
+        scope,
+        { ifAvailable: true },
+        async (lock) => {
+          if (action.signal.aborted) return;
+
+          const existing = readAttempt(scope);
+
+          if (existing) {
+            setPendingAttempt(existing);
+            setSuccess("");
+            setError("Bekleyen gönderimin sonucu henüz doğrulanmadı. Durumu tekrar kontrol edin.");
+            return;
+          }
+
+          if (!lock) {
+            setError("Bu talep başka bir sekmede işleniyor. Tekrar göndermeden önce durumu kontrol edin.");
+            return;
+          }
+
+          const { data: latest } =
+            await studentApi.get<MarketplaceNoteRequest[]>(
+              "/student/note-requests/marketplace",
+              { signal: action.signal }
+            );
+
+          if (action.signal.aborted) return;
+
+          const current = latest.find((item) => item.id === request.id);
+
+          if (!current ||
+              (current.expiresAt && Date.parse(current.expiresAt) <= Date.now())) {
+            setError("Bu talep artık gönderime açık değil.");
+            return;
+          }
+
+          if (current.hasActiveSubmission) {
+            setRequests((items) => items.map((item) =>
+              item.id === current.id ? current : item
+            ));
+            setError("Bu talep için mevcut bir gönderiminiz bulunuyor. Yeni PDF yüklenmedi.");
+            return;
+          }
+
+          key = newAttemptKey();
+          localStorage.setItem(scope, key);
+          setPendingAttempt(key);
+          setSuccess("");
+
+          try {
+            const form = new FormData();
+            form.append("RequestId", request.id);
+            form.append("Title", title.trim());
+            form.append("Document", pdfFile);
+
+            const { data } = await studentApi.post<StudentNoteSubmissionCreated>(
+              "/student/note-submissions", form, {
+                signal: action.signal,
+                headers: { "Idempotency-Key": key },
+              },
+            );
+
+            if (action.signal.aborted) return;
+
+            if (data?.id && data.requestId === request.id) {
+              confirmUpload(request, studentId, key, data);
+            } else {
+              await reconcile(request, studentId, key, action, false);
+            }
+          } catch (requestError) {
+            if (action.signal.aborted) return;
+
+            const status = isAxiosError(requestError)
+              ? requestError.response?.status : undefined;
+
+            if (status && [400, 403, 404, 413, 415, 422].includes(status)) {
+              if (readAttempt(scope) === key) {
+                clearAttempt(scope, key);
+              }
+              setPendingAttempt(null);
+              setError(getErrorMessage(requestError,
+                "PDF reddedildi. Dosyanızı kontrol edip yeniden deneyin."));
+            } else {
+              await reconcile(request, studentId, key, action, false);
+            }
+          }
+        }
       );
-      if (action.signal.aborted) return;
-      if (data?.id && data.requestId === request.id) confirmUpload(request, studentId, data);
-      else await reconcile(request, studentId, key, action, false);
-    } catch (requestError) {
-      if (action.signal.aborted) return;
-      const status = isAxiosError(requestError) ? requestError.response?.status : undefined;
-      if (status && [400, 403, 404, 413, 415, 422].includes(status)) {
-        sessionStorage.removeItem(pendingKey(studentId, request.id));
-        setPendingAttempt(null);
-        setError(getErrorMessage(requestError, "PDF reddedildi. Dosyanızı kontrol edip yeniden deneyin."));
-      } else {
-        await reconcile(request, studentId, key, action, false);
+    } catch {
+      if (!action.signal.aborted) {
+        setError("Güvenli gönderim başlatılamadı. Durumu kontrol edip tekrar deneyin.");
       }
     } finally {
       finishUploadAction(action);
@@ -370,6 +622,26 @@ export default function StudentMarketplacePage() {
           </div>
         </section>
       )}
+
+      {pendingOutsideBoard.length > 0 && (
+        <section className="marketplace-board-error">
+          <h2>Bekleyen PDF gönderimleri</h2>
+          <p>Panoda görünmeyen veya eski gönderim denemelerinizi kontrol edin.</p>
+          {pendingOutsideBoard.map(({ requestId, key }, index) => (
+            <button
+              key={`${requestId}:${key}`}
+              type="button"
+              className="secondary-button"
+              disabled={submitting || Boolean(selectedRequest)}
+              onClick={() => void recoverOutsideBoard(requestId, key)}
+            >
+              Bekleyen gönderim {index + 1}: Durumu tekrar kontrol et
+            </button>
+          ))}
+        </section>
+      )}
+
+      {recoveryMessage && <p role="status">{recoveryMessage}</p>}
 
       {success && (
         <div
@@ -451,7 +723,15 @@ export default function StudentMarketplacePage() {
                     <span>Tahmini fiyat</span>
                     <strong>{priceRangeFormat.format(request.suggestedMinPrice)}–{priceRangeFormat.format(request.suggestedMaxPrice)} TL</strong>
                   </div>
-                  {request.hasActiveSubmission ? (
+                  {storedAttempt(request.id) ? (
+                    <button
+                      className="secondary-button marketplace-submit-button"
+                      type="button"
+                      onClick={() => openUpload(request)}
+                    >
+                      Bekleyen gönderimin durumunu kontrol et
+                    </button>
+                  ) : request.hasActiveSubmission ? (
                     <span className="marketplace-listing__submitted"><CheckCircle2 size={16} aria-hidden="true" /> Not gönderildi</span>
                   ) : (
                     <button className="primary-button marketplace-submit-button nm-action nm-action--accent"
