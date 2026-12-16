@@ -553,6 +553,101 @@ namespace NotMarket.Api.Migrations
                     b.ToTable("NotePdfGenerationArtifacts", (string)null);
                 });
 
+            modelBuilder.Entity("NotMarket.Api.Domain.NotePdfGenerationAttempt", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ApprovalPayloadHash")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ConflictingAttemptId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ErrorCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid>("IdempotencyKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("LeaseExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("LeaseToken")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ResultBlobPath")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<Guid>("SubmissionId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SubmissionId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PdfAttempt_ActiveSubmission")
+                        .HasFilter("\"Status\" IN ('Queued','Running')");
+
+                    b.HasIndex("Status", "LeaseExpiresAt");
+
+                    b.HasIndex("SubmissionId", "IdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PdfAttempt_Submission_Key");
+
+                    b.ToTable("NotePdfGenerationAttempts", (string)null);
+                });
+
+            modelBuilder.Entity("NotMarket.Api.Domain.NotePdfPublication", b =>
+                {
+                    b.Property<Guid>("AttemptId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Bytes")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTimeOffset>("CompiledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CompilerName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ModelName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("PromptVersion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TemplateVersion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("AttemptId");
+
+                    b.ToTable("NotePdfPublications", (string)null);
+                });
+
             modelBuilder.Entity("NotMarket.Api.Domain.NoteRequest", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1125,6 +1220,28 @@ namespace NotMarket.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("NoteSubmission");
+                });
+
+            modelBuilder.Entity("NotMarket.Api.Domain.NotePdfGenerationAttempt", b =>
+                {
+                    b.HasOne("NotMarket.Api.Domain.NoteSubmission", "Submission")
+                        .WithMany()
+                        .HasForeignKey("SubmissionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Submission");
+                });
+
+            modelBuilder.Entity("NotMarket.Api.Domain.NotePdfPublication", b =>
+                {
+                    b.HasOne("NotMarket.Api.Domain.NotePdfGenerationAttempt", "Attempt")
+                        .WithOne()
+                        .HasForeignKey("NotMarket.Api.Domain.NotePdfPublication", "AttemptId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Attempt");
                 });
 
             modelBuilder.Entity("NotMarket.Api.Domain.NoteRequest", b =>

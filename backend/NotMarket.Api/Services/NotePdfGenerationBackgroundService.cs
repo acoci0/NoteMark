@@ -10,71 +10,40 @@ public sealed class NotePdfGenerationBackgroundService(
     ILogger<NotePdfGenerationBackgroundService> logger)
     : BackgroundService
 {
-    private const int MaximumRecoveredItems =
-        1000;
+    private const int BatchSize = 100;
 
     protected override async Task ExecuteAsync(
         CancellationToken stoppingToken)
     {
         logger.LogInformation(
-            "Not PDF üretim arka plan servisi başlatıldı.");
+            "Durable PDF generation worker started.");
+
+        using var linked =
+            CancellationTokenSource.CreateLinkedTokenSource(
+                stoppingToken);
+
+        var drainTask = DrainLegacyQueueAsync(linked.Token);
 
         try
         {
-            /*
-             * Uygulama daha önce PDF üretimi
-             * beklerken kapanmışsa bekleyen
-             * kayıtlar tekrar kuyruğa alınır.
-             */
-            await RecoverPendingItemsAsync(
-                stoppingToken);
-
-            await foreach (
-                var queueItem
-                in queue.ReadAllAsync(
-                    stoppingToken)
-            )
+            while (!linked.IsCancellationRequested)
             {
-                var noteSubmissionId =
-                    queueItem.NoteSubmissionId;
-
                 try
                 {
-                    await using var scope =
-                        scopeFactory
-                            .CreateAsyncScope();
+                    var pendingIds =
+                        await FindPendingAsync(linked.Token);
 
-                    var orchestrator =
-                        scope.ServiceProvider
-                            .GetRequiredService<
-                                INotePdfGenerationOrchestrator>();
+                    foreach (var submissionId in pendingIds)
+                    {
+                        linked.Token.ThrowIfCancellationRequested();
 
-                    logger.LogInformation(
-                        "Not PDF üretimi başladı. " +
-                        "NoteSubmissionId: {NoteSubmissionId}, " +
-                        "Mode: {Mode}",
-                        noteSubmissionId, queueItem.Mode);
-
-                    var result =
-                        await orchestrator
-                            .GenerateAsync(
-                                noteSubmissionId,
-                                stoppingToken);
-
-                    logger.LogInformation(
-                        "Not PDF üretimi tamamlandı. " +
-                        "NoteSubmissionId: {NoteSubmissionId}, " +
-                        "GeneratedPdfBytes: {GeneratedPdfBytes}, " +
-                        "Compiler: {CompilerName}",
-                        result.NoteSubmissionId,
-                        result.GeneratedPdfBytes,
-                        result.CompilerName);
+                        await ProcessAsync(
+                            submissionId,
+                            linked.Token);
+                    }
                 }
                 catch (OperationCanceledException)
-                    when (
-                        stoppingToken
-                            .IsCancellationRequested
-                    )
+                    when (linked.IsCancellationRequested)
                 {
                     break;
                 }
@@ -82,97 +51,111 @@ public sealed class NotePdfGenerationBackgroundService(
                 {
                     logger.LogError(
                         exception,
-                        "Not PDF üretimi başarısız oldu. NoteSubmissionId: {NoteSubmissionId}",
-                        noteSubmissionId);
+                        "Durable PDF recovery scan failed.");
                 }
+
+                await Task.Delay(
+                    TimeSpan.FromSeconds(2),
+                    linked.Token);
             }
         }
         catch (OperationCanceledException)
-            when (
-                stoppingToken
-                    .IsCancellationRequested
-            )
+            when (linked.IsCancellationRequested)
         {
-            /*
-             * Uygulamanın normal kapanışı.
-             */
         }
         finally
         {
+            linked.Cancel();
+            await drainTask;
+
             logger.LogInformation(
-                "Not PDF üretim arka plan servisi durduruldu.");
+                "Durable PDF generation worker stopped.");
         }
     }
 
-    private async Task RecoverPendingItemsAsync(
-        CancellationToken cancellationToken)
+    private async Task<List<Guid>> FindPendingAsync(
+        CancellationToken ct)
     {
         await using var scope =
             scopeFactory.CreateAsyncScope();
 
-        var db =
-            scope.ServiceProvider
+        var db = scope.ServiceProvider
+            .GetRequiredService<AppDbContext>();
+
+        return await db.Database.SqlQueryRaw<Guid>(
+            """
+            SELECT n."Id" AS "Value"
+            FROM "NoteSubmissions" n
+            WHERE n."Status" IN (
+                'PdfGeneration', 'PdfGenerating'
+            )
+            AND NOT EXISTS (
+                SELECT 1
+                FROM "NotePdfGenerationAttempts" a
+                WHERE a."SubmissionId" = n."Id"
+                  AND a."Status" = 'Running'
+                  AND a."LeaseExpiresAt" > clock_timestamp()
+            )
+            ORDER BY n."CreatedAt", n."Id"
+            LIMIT 100
+            """)
+            .ToListAsync(ct);
+    }
+
+    private async Task ProcessAsync(
+        Guid submissionId,
+        CancellationToken ct)
+    {
+        try
+        {
+            await using var scope =
+                scopeFactory.CreateAsyncScope();
+
+            var orchestrator = scope.ServiceProvider
                 .GetRequiredService<
-                    AppDbContext>();
+                    INotePdfGenerationOrchestrator>();
 
-        /*
-         * PdfGeneration:
-         * Kuyruğa alınmış fakat uygulama
-         * kapanmış olabilir.
-         *
-         * PdfGenerating:
-         * İşlem sırasında uygulama kapanmış
-         * olabilir. Önce tekrar bekleyen
-         * duruma alınır.
-         */
-        await db.NoteSubmissions
-            .Where(
-                x =>
-                    x.Status ==
-                    NoteSubmissionStatus
-                        .PdfGenerating)
-            .ExecuteUpdateAsync(
-                setters =>
-                    setters
-                        .SetProperty(
-                            x => x.Status,
-                            NoteSubmissionStatus
-                                .PdfGeneration)
-                        .SetProperty(
-                            x => x.PdfGenerationError,
-                            "Uygulama PDF üretimi sırasında yeniden başlatıldı."),
-                cancellationToken);
+            var result = await orchestrator.GenerateAsync(
+                submissionId,
+                ct);
 
-        var pendingIds =
-            await db.NoteSubmissions
-                .AsNoTracking()
-                .Where(
-                    x =>
-                        x.Status ==
-                        NoteSubmissionStatus
-                            .PdfGeneration)
-                .OrderBy(
-                    x => x.CreatedAt)
-                .Take(
-                    MaximumRecoveredItems)
-                .Select(
-                    x => x.Id)
-                .ToListAsync(
-                    cancellationToken);
-
-        foreach (var noteSubmissionId
-                 in pendingIds)
-        {
-            await queue.EnqueueAsync(
-                noteSubmissionId,
-                cancellationToken);
-        }
-
-        if (pendingIds.Count > 0)
-        {
             logger.LogInformation(
-                "{Count} adet bekleyen not PDF üretim kuyruğuna geri alındı.",
-                pendingIds.Count);
+                "PDF generation completed. " +
+                "SubmissionId: {SubmissionId}, Bytes: {Bytes}",
+                result.NoteSubmissionId,
+                result.GeneratedPdfBytes);
+        }
+        catch (OperationCanceledException)
+            when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(
+                exception,
+                "PDF execution ended. SubmissionId: {SubmissionId}",
+                submissionId);
+        }
+    }
+
+    private async Task DrainLegacyQueueAsync(
+        CancellationToken ct)
+    {
+        try
+        {
+            // Existing callers remain compatible.
+            // PostgreSQL is the authoritative work queue.
+            await foreach (var item in queue.ReadAllAsync(ct))
+            {
+                logger.LogDebug(
+                    "Legacy PDF notification received: {SubmissionId}",
+                    item.NoteSubmissionId);
+            }
+        }
+        catch (OperationCanceledException)
+            when (ct.IsCancellationRequested)
+        {
         }
     }
 }

@@ -1,7 +1,10 @@
+using System.Globalization;
+using System.Security.Cryptography;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.EntityFrameworkCore;
 using NotMarket.Api.Contracts;
 using NotMarket.Api.Data;
@@ -17,7 +20,9 @@ public sealed class AdminNotesController(
     AppDbContext db,
     IAuditService auditService,
     INotePdfGenerationQueue pdfGenerationQueue,
-    INoteDocumentStorage storage)
+    INoteDocumentStorage storage,
+    AdminPdfAttemptService pdfAttempts,
+    PdfAttemptLease pdfAttemptLease)
     : ControllerBase
 {
     /*
@@ -357,6 +362,19 @@ public sealed class AdminNotesController(
             return Unauthorized();
         }
 
+        if (!TryReadKey(out var key))
+            return BadRequest(new { message = "Geçersiz işlem anahtarı." });
+        if (key.HasValue && !request.Approve)
+            return BadRequest(new { message = "İşlem anahtarı yalnızca onay için kullanılabilir." });
+        if (key.HasValue && !db.Database.IsNpgsql())
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        var approvalHash = key.HasValue ? FingerprintApproval(request) : null;
+        await using var tx = db.Database.IsNpgsql()
+            ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
+        if (tx is not null)
+            await pdfAttemptLease.LockSubmissionAsync(submissionId, cancellationToken);
+
         var submission =
             await db.NoteSubmissions
                 .Include(
@@ -374,6 +392,17 @@ public sealed class AdminNotesController(
                 message =
                     "Not kaydı bulunamadı."
             });
+        }
+
+        if (key is Guid supplied)
+        {
+            var existing = await pdfAttempts.FindAsync(submissionId, supplied, cancellationToken);
+            if (existing is not null)
+            {
+                if (!string.Equals(existing.ApprovalPayloadHash, approvalHash, StringComparison.Ordinal))
+                    return IdempotencyMismatch();
+                return ApprovalResponse(submissionId, existing);
+            }
         }
 
         if (
@@ -471,23 +500,18 @@ public sealed class AdminNotesController(
         submission.PdfGenerationError =
             null;
 
-        await db.SaveChangesAsync(
-            cancellationToken);
-
-        /*
-         * Admin onayında PDF üretimi
-         * arka plan kuyruğuna gönderilir.
-         */
-        if (request.Approve)
+        NotePdfGenerationAttempt? approval = null;
+        if (request.Approve && tx is not null)
         {
-            using var enqueueTimeout =
-                new CancellationTokenSource(
-                    TimeSpan.FromSeconds(10));
-
-            await pdfGenerationQueue
-                .EnqueueAsync(
-                    submission.Id,
-                    enqueueTimeout.Token);
+            approval = new NotePdfGenerationAttempt
+            {
+                SubmissionId = submissionId,
+                IdempotencyKey = key ?? Guid.NewGuid(),
+                ApprovalPayloadHash = approvalHash,
+                Status = PdfGenerationAttemptStatus.Queued,
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            db.NotePdfGenerationAttempts.Add(approval);
         }
 
         await auditService.WriteAsync(
@@ -516,20 +540,24 @@ public sealed class AdminNotesController(
             },
             cancellationToken);
 
+        if (tx is not null)
+            await tx.CommitAsync(CancellationToken.None);
+
         if (request.Approve)
         {
+            // The queue is a wake-up hint; durable PostgreSQL state is authoritative
+            // and the worker scanner will recover if this request is interrupted.
+            using var enqueueTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await pdfGenerationQueue.EnqueueAsync(submission.Id, enqueueTimeout.Token);
+
+            if (key.HasValue)
+                return ApprovalResponse(submissionId, approval!);
+
             return Accepted(new
             {
-                submissionId =
-                    submission.Id,
-
-                status =
-                    NoteSubmissionStatus
-                        .PdfGeneration
-                        .ToString(),
-
-                message =
-                    "Not onaylandı ve PDF üretim kuyruğuna gönderildi."
+                submissionId,
+                status = NoteSubmissionStatus.PdfGeneration.ToString(),
+                message = "Not onaylandı ve PDF üretim kuyruğuna gönderildi."
             });
         }
 
@@ -547,175 +575,234 @@ public sealed class AdminNotesController(
      * POST:
      * /api/admin/notes/{submissionId}/retry-pdf-generation
      */
-    [HttpPost(
-        "{submissionId:guid}/retry-pdf-generation")]
-    public async Task<IActionResult>
-        RetryPdfGeneration(
-            Guid submissionId,
-            CancellationToken cancellationToken)
+    [HttpPost("{submissionId:guid}/retry-pdf-generation")]
+    public async Task<IActionResult> RetryPdfGeneration(
+        Guid submissionId,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] JsonElement? body,
+        CancellationToken cancellationToken)
     {
-        var adminId =
-            GetAdminId();
+        var adminId = GetAdminId();
 
         if (adminId is null)
-        {
             return Unauthorized();
-        }
 
-        var submission =
-            await db.NoteSubmissions
-                .SingleOrDefaultAsync(
-                    x =>
-                        x.Id ==
-                            submissionId,
-                    cancellationToken);
+        if (!TryReadKey(out var requestedKey))
+            return BadRequest(new { message = "Geçersiz işlem anahtarı." });
 
-        if (submission is null)
-        {
+        // Retry has no semantic payload. Legacy callers can omit it or use {}.
+        if (body is JsonElement json &&
+            (json.ValueKind != JsonValueKind.Object || json.EnumerateObject().Any()))
+            return BadRequest(new { errorCode = "invalid_retry_payload" });
+
+        var key = requestedKey ?? Guid.NewGuid();
+        var decision = await pdfAttempts.StartAsync(
+            submissionId, key, cancellationToken);
+
+        if (decision.Outcome == "not_found")
             return NotFound(new
             {
-                message =
-                    "Not kaydı bulunamadı."
+                message = "Not kaydı bulunamadı."
             });
-        }
 
-        var isRegeneration =
-            submission.Status ==
-            NoteSubmissionStatus.Approved;
+        if (decision.Outcome == "idempotency_mismatch")
+            return IdempotencyMismatch();
 
-        var canGenerate =
-            submission.Status ==
-                NoteSubmissionStatus
-                    .PdfGenerationFailed ||
-            submission.Status ==
-                NoteSubmissionStatus
-                    .Approved;
+        var attempt = decision.Attempt!;
 
-        if (!canGenerate)
+        if (decision.Outcome is "invalid_status" or "active_conflict")
         {
+            var currentStatus = await db.NoteSubmissions
+                .AsNoTracking()
+                .Where(x => x.Id == submissionId)
+                .Select(x => x.Status)
+                .SingleAsync(cancellationToken);
+
             return Conflict(new
             {
-                message =
-                    "Yalnızca PDF üretimi başarısız olan veya onaylanmış notlar yeniden üretilebilir.",
-
-                currentStatus =
-                    submission.Status
-                        .ToString()
+                submissionId,
+                attemptId = attempt.Id,
+                idempotencyKey = attempt.IdempotencyKey,
+                attemptStatus = AttemptState(attempt.Status),
+                errorCode = attempt.ErrorCode,
+                currentStatus = currentStatus.ToString(),
+                activeAttemptId = attempt.ConflictingAttemptId,
+                message = decision.Outcome == "active_conflict"
+                    ? "Bu not için aktif bir PDF üretimi var."
+                    : "Not PDF üretimine uygun durumda değil."
             });
         }
 
-        /*
-         * Daha önce oluşturulmuş PDF yolu
-         * temizlenmez. Yeni PDF başarıyla
-         * oluşturulana kadar eski dosya korunur.
-         *
-         * Orchestrator yeni PDF veritabanına
-         * kaydedildikten sonra eski dosyayı siler.
-         */
-        submission.Status =
-            NoteSubmissionStatus
-                .PdfGeneration;
-
-        submission.PdfGenerationError =
-            null;
-
-        await db.SaveChangesAsync(
-            cancellationToken);
-
-        try
+        if (decision.Outcome == "created")
         {
-            using var enqueueTimeout =
-                CancellationTokenSource
-                    .CreateLinkedTokenSource(
-                        cancellationToken);
-
-            enqueueTimeout.CancelAfter(
-                TimeSpan.FromSeconds(10));
-
-            await pdfGenerationQueue.EnqueueAsync(
-                submission.Id,
-                enqueueTimeout.Token);
-        }
-        catch
-        {
-            /*
-             * Kuyruğa ekleme başarısız olursa
-             * önceki durum geri yüklenir.
-             */
-            submission.Status =
-                isRegeneration
-                    ? NoteSubmissionStatus
-                        .Approved
-                    : NoteSubmissionStatus
-                        .PdfGenerationFailed;
-
-            submission.PdfGenerationError =
-                "PDF üretim isteği kuyruğa eklenemedi.";
-
-            try
-            {
-                await db.SaveChangesAsync(
-                    CancellationToken.None);
-            }
-            catch
-            {
-                /*
-                 * İlk kuyruğa ekleme hatasının
-                 * kaybolmaması için geri alma
-                 * hatası burada yutulur.
-                 */
-            }
-
-            throw;
+            await auditService.WriteAsync(
+                adminId.Value,
+                "NOTE_PDF_GENERATION_REQUESTED",
+                nameof(NoteSubmission),
+                submissionId.ToString(),
+                new
+                {
+                    AttemptId = attempt.Id,
+                    IdempotencyKey = key
+                },
+                cancellationToken);
         }
 
-        await auditService.WriteAsync(
-            adminId.Value,
-            isRegeneration
-                ? "NOTE_PDF_REGENERATION_REQUESTED"
-                : "NOTE_PDF_GENERATION_RETRIED",
-            nameof(NoteSubmission),
-            submission.Id.ToString(),
-            new
+        var response = new
+        {
+            submissionId,
+            attemptId = attempt.Id,
+            idempotencyKey = attempt.IdempotencyKey,
+            status = attempt.Status switch
             {
-                submission
-                    .PdfGenerationAttemptCount,
-
-                PreviousStatus =
-                    isRegeneration
-                        ? NoteSubmissionStatus
-                            .Approved
-                            .ToString()
-                        : NoteSubmissionStatus
-                            .PdfGenerationFailed
-                            .ToString(),
-
-                Status =
-                    submission.Status
-                        .ToString(),
-
-                PreviousPdfPreserved =
-                    !string.IsNullOrWhiteSpace(
-                        submission
-                            .GeneratedPdfBlobPath)
+                PdfGenerationAttemptStatus.Completed => "Approved",
+                PdfGenerationAttemptStatus.Failed => "PdfGenerationFailed",
+                PdfGenerationAttemptStatus.Running => "PdfGenerating",
+                _ => "PdfGeneration"
             },
-            cancellationToken);
+            attemptStatus = AttemptState(attempt.Status),
+            message = "PDF üretim denemesi kaydedildi."
+        };
 
-        return Accepted(new
+        return attempt.Status is
+            PdfGenerationAttemptStatus.Completed
+            or PdfGenerationAttemptStatus.Failed
+            ? Ok(response)
+            : Accepted(response);
+    }
+
+    [HttpGet("{submissionId:guid}/pdf-generation-attempts/{key:guid}")]
+    public async Task<IActionResult> GetPdfGenerationAttempt(
+        Guid submissionId,
+        Guid key,
+        CancellationToken cancellationToken)
+    {
+        if (GetAdminId() is null)
+            return Unauthorized();
+
+        Response.Headers["Cache-Control"] = "no-store";
+
+        var exists = await db.NoteSubmissions
+            .AnyAsync(x => x.Id == submissionId, cancellationToken);
+
+        if (!exists)
+            return NotFound();
+
+        var attempt = await pdfAttempts.FindAsync(
+            submissionId, key, cancellationToken);
+
+        if (attempt is null)
+            return Ok(new
+            {
+                submissionId,
+                idempotencyKey = key,
+                attemptStatus = "unknown",
+                safeReplaySupported = true
+            });
+
+        return Ok(new
         {
-            submissionId =
-                submission.Id,
-
-            status =
-                submission.Status
-                    .ToString(),
-
-            message =
-                isRegeneration
-                    ? "Onaylanmış not güncel şablonla yeniden PDF üretim kuyruğuna gönderildi."
-                    : "Not yeniden PDF üretim kuyruğuna gönderildi."
+            submissionId,
+            attemptId = attempt.Id,
+            idempotencyKey = attempt.IdempotencyKey,
+            attemptStatus = AttemptState(attempt.Status),
+            approvalStatus = attempt.ApprovalPayloadHash is not null ? "approved" : null,
+            attempt.CreatedAt,
+            activeAttemptId = attempt.ConflictingAttemptId,
+            safeReplaySupported = true,
+            attempt.StartedAt,
+            attempt.CompletedAt,
+            attempt.ErrorCode
         });
     }
+
+    // The route is protected by AdminOnly, binds the identity to the requested
+    // submission and never returns the operation's replay key.
+    [HttpGet("{submissionId:guid}/pdf-generation-attempts/by-id/{attemptId:guid}")]
+    public async Task<IActionResult> GetPdfGenerationAttemptById(
+        Guid submissionId,
+        Guid attemptId,
+        CancellationToken cancellationToken)
+    {
+        if (GetAdminId() is null)
+            return Unauthorized();
+        Response.Headers["Cache-Control"] = "no-store";
+
+        var status = await db.NotePdfGenerationAttempts.AsNoTracking()
+            .Where(x => x.SubmissionId == submissionId && x.Id == attemptId)
+            .Select(x => new { x.Status, x.ErrorCode, x.CompletedAt, x.ApprovalPayloadHash })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (status is null)
+            return NotFound();
+
+        return Ok(new
+        {
+            submissionId,
+            attemptId,
+            attemptStatus = AttemptState(status.Status),
+            approvalStatus = status.ApprovalPayloadHash is not null ? "approved" : null,
+            status.CompletedAt,
+            status.ErrorCode
+        });
+    }
+
+    private bool TryReadKey(out Guid? key)
+    {
+        key = null;
+        if (!Request.Headers.TryGetValue("Idempotency-Key", out var header))
+            return true;
+        if (header.Count != 1 || !Guid.TryParse(header.ToString(), out var value) || value == Guid.Empty)
+            return false;
+        key = value;
+        return true;
+    }
+
+    private static string FingerprintApproval(NoteReviewDecisionRequest request)
+    {
+        var normalized = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            reviewNote = string.IsNullOrWhiteSpace(request.ReviewNote) ? null : request.ReviewNote.Trim(),
+            salePrice = request.SalePrice?.ToString("G29", CultureInfo.InvariantCulture)
+        });
+        return Convert.ToHexString(SHA256.HashData(normalized));
+    }
+
+    private IActionResult IdempotencyMismatch() => Conflict(new
+    {
+        errorCode = "idempotency_payload_mismatch",
+        message = "Bu işlem anahtarı farklı bir işlem için kullanıldı."
+    });
+
+    private IActionResult ApprovalResponse(Guid submissionId, NotePdfGenerationAttempt attempt)
+    {
+        var response = new
+        {
+            submissionId,
+            attemptId = attempt.Id,
+            idempotencyKey = attempt.IdempotencyKey,
+            approvalStatus = "approved",
+            attemptStatus = AttemptState(attempt.Status),
+            status = attempt.Status switch
+            {
+                PdfGenerationAttemptStatus.Completed => "Approved",
+                PdfGenerationAttemptStatus.Failed => "PdfGenerationFailed",
+                PdfGenerationAttemptStatus.Running => "PdfGenerating",
+                _ => "PdfGeneration"
+            }
+        };
+        return attempt.Status is PdfGenerationAttemptStatus.Completed or PdfGenerationAttemptStatus.Failed
+            ? Ok(response) : Accepted(response);
+    }
+
+    private static string AttemptState(
+        PdfGenerationAttemptStatus status) => status switch
+    {
+        PdfGenerationAttemptStatus.Queued => "queued",
+        PdfGenerationAttemptStatus.Running => "running",
+        PdfGenerationAttemptStatus.Completed => "completed",
+        PdfGenerationAttemptStatus.Failed => "failed",
+        _ => "unknown"
+    };
+
     private static IReadOnlyList<string>
         ParseFindings(
             string findingsJson)
