@@ -43,7 +43,9 @@ Yönetici ön yüzü yeni sözleşmeye bağlanıp birlikte test edilmeden yayın
   aynı kuyruğa bağlamayın. Şema eklemelidir; geri dönüşte tablo veya yeni alanları
   kaldırmayın. Önce yazı trafiğini durdurun, yeni çalışanlarla kuyruk/işletme
   durumunu boşaltın; aktif deneme veya geçici yayın satırı varken eski çalışanı
-  başlatmayın. Boşaltılamayan satır varsa uygulama ekibinden ayrı karar alın.
+  başlatmayın. Geri dönüşte önce yeni yönetici ön yüzünü kaldırın, sonra
+  boşaltılmış backend'i geri alın. Boşaltılamayan satır varsa uygulama
+  ekibinden ayrı karar alın.
 - Tek başına backend testi yayın onayı değildir. #19 ile gerçek API ve
   izole PostgreSQL/Supabase üzerinde hızlı tamamlanma, kayıp yanıt, sayfa
   yenileme, iki oturum, eski dosyanın korunması ve yanlış başarı senaryoları

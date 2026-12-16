@@ -695,7 +695,8 @@ public sealed class AdminNotesController(
             {
                 submissionId,
                 idempotencyKey = key,
-                attemptStatus = "unknown"
+                attemptStatus = "unknown",
+                safeReplaySupported = true
             });
 
         return Ok(new
@@ -707,6 +708,7 @@ public sealed class AdminNotesController(
             approvalStatus = attempt.ApprovalPayloadHash is not null ? "approved" : null,
             attempt.CreatedAt,
             activeAttemptId = attempt.ConflictingAttemptId,
+            safeReplaySupported = true,
             attempt.StartedAt,
             attempt.CompletedAt,
             attempt.ErrorCode

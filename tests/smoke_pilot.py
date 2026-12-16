@@ -1132,6 +1132,9 @@ def run():
                 seen = api(attempt_path+approval_key, token=admin)
                 assert seen['attemptId'] == first_approval['attemptId']
                 assert seen['approvalStatus'] == 'approved'
+                assert seen['safeReplaySupported'] is True
+                unseen = api(attempt_path+str(uuid.uuid4()), token=admin)
+                assert unseen['attemptStatus'] == 'unknown' and unseen['safeReplaySupported'] is True
                 replay = api(decision_route, decision_data, admin, headers=approval_headers)
                 assert replay['attemptId'] == seen['attemptId'] and replay['approvalStatus'] == 'approved'
                 mismatch = api(decision_route, dict(decision_data, reviewNote='Different synthetic input'),
