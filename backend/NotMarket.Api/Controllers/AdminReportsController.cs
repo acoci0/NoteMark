@@ -10,7 +10,8 @@ namespace NotMarket.Api.Controllers;
 [ApiController]
 [Route("api/admin/reports")]
 [Authorize(Policy = "AdminOnly")]
-public sealed class AdminReportsController(AppDbContext db)
+public sealed class AdminReportsController(AppDbContext db,
+    NotMarket.Api.Services.AccountPartitionService accountPartitions)
     : ControllerBase
 {
     [HttpGet]
@@ -23,7 +24,7 @@ public sealed class AdminReportsController(AppDbContext db)
         var now = DateTimeOffset.UtcNow;
 
         var approvedMemberships =
-            await db.StudentVerifications
+            await accountPartitions.VerificationsFor(false)
                 .AsNoTracking()
                 .Where(
                     x =>
@@ -81,9 +82,9 @@ public sealed class AdminReportsController(AppDbContext db)
                 .Select(x => x.UserId)
                 .Distinct()
                 .Count()
-            : await db.Users.CountAsync(cancellationToken);
+            : await accountPartitions.UsersFor(false).CountAsync(cancellationToken);
 
-        var pendingQuery = db.StudentVerifications
+        var pendingQuery = accountPartitions.VerificationsFor(false)
             .AsNoTracking()
             .Where(
                 x => x.Status == VerificationStatus.Pending);
@@ -133,6 +134,7 @@ public sealed class AdminReportsController(AppDbContext db)
             now);
 
         var visitDatesQuery = db.SiteVisits
+            .Where(x => x.IsTestAccount == false)
             .AsNoTracking()
             .Select(x => x.VisitedAt);
 
@@ -152,7 +154,7 @@ public sealed class AdminReportsController(AppDbContext db)
             now,
             visitDates);
 
-        var moderationQuery = db.StudentVerifications
+        var moderationQuery = accountPartitions.VerificationsFor(false)
             .AsNoTracking()
             .Include(x => x.User)
             .AsQueryable();

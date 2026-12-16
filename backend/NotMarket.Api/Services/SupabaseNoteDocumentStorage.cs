@@ -11,30 +11,20 @@ public sealed class SupabaseNoteDocumentStorage(
         options.Value.NotesBucket;
 
     public async Task<string> SaveOriginalAsync(
-        Guid sellerId,
+        string relativePath,
         IFormFile file,
         CancellationToken cancellationToken)
     {
-        var now =
-            DateTime.UtcNow;
-
-        var key =
-            "original/" +
-            $"{sellerId:D}/" +
-            $"{now:yyyy}/" +
-            $"{now:MM}/" +
-            $"{Guid.NewGuid():N}.pdf";
-
         await using var stream =
             file.OpenReadStream();
 
         await objectStore.PutAsync(
             _bucket,
-            key,
+            relativePath,
             stream,
             cancellationToken);
 
-        return key;
+        return relativePath;
     }
 
     public async Task<string> SaveGeneratedAsync(

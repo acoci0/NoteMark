@@ -80,6 +80,9 @@ namespace NotMarket.Api.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasAlternateKey("AcademicUnitId", "Id")
+                        .HasName("AK_AcademicPrograms_AcademicUnitId_Id");
+
                     b.HasIndex("CatalogKey")
                         .IsUnique();
 
@@ -141,6 +144,9 @@ namespace NotMarket.Api.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasAlternateKey("UniversityId", "Id")
+                        .HasName("AK_AcademicUnits_UniversityId_Id");
 
                     b.HasIndex("CatalogKey")
                         .IsUnique();
@@ -265,6 +271,9 @@ namespace NotMarket.Api.Migrations
                         .IsRequired()
                         .HasMaxLength(160)
                         .HasColumnType("character varying(160)");
+
+                    b.Property<bool?>("IsTestAccount")
+                        .HasColumnType("boolean");
 
                     b.Property<DateTimeOffset?>("LastLoginAt")
                         .HasColumnType("timestamp with time zone");
@@ -550,6 +559,12 @@ namespace NotMarket.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("AcademicProgramId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("AcademicUnitId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("AdditionalNotes")
                         .HasMaxLength(600)
                         .HasColumnType("character varying(600)");
@@ -618,6 +633,9 @@ namespace NotMarket.Api.Migrations
                         .HasMaxLength(180)
                         .HasColumnType("character varying(180)");
 
+                    b.Property<Guid?>("UniversityId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("UniversityName")
                         .IsRequired()
                         .HasMaxLength(180)
@@ -628,10 +646,17 @@ namespace NotMarket.Api.Migrations
                     b.HasIndex("ExpiresAt")
                         .HasFilter(" \"ExpiresAt\" IS NOT NULL AND \"LifecycleStatus\" IN ('Active', 'Paused') ");
 
+                    b.HasIndex("AcademicUnitId", "AcademicProgramId");
+
                     b.HasIndex("BuyerId", "LifecycleStatus");
+
+                    b.HasIndex("UniversityId", "AcademicUnitId", "AcademicProgramId", "LifecycleStatus")
+                        .HasDatabaseName("IX_NoteRequests_CanonicalScope_Lifecycle");
 
                     b.ToTable("NoteRequests", null, t =>
                         {
+                            t.HasCheckConstraint("CK_NoteRequests_CanonicalScope", "(\n    \"UniversityId\" IS NULL AND\n    \"AcademicUnitId\" IS NULL AND\n    \"AcademicProgramId\" IS NULL\n)\nOR\n(\n    \"UniversityId\" IS NOT NULL AND\n    \"AcademicUnitId\" IS NOT NULL AND\n    \"AcademicProgramId\" IS NOT NULL\n)");
+
                             t.HasCheckConstraint("CK_NoteRequests_Expiry", "(\"ExpiresAt\" IS NULL OR \"ExpiresAt\" > \"CreatedAt\") AND\n(\"ExpiredAt\" IS NULL OR (\"ExpiresAt\" IS NOT NULL AND \"ExpiredAt\" = \"ExpiresAt\" AND \"LifecycleStatus\" IN ('Closed', 'Deleted')))");
 
                             t.HasCheckConstraint("CK_NoteRequests_LessonDateScope", "(\"LessonDateFrom\" IS NULL AND \"LessonDateTo\" IS NULL) OR (\"LessonDateFrom\" IS NOT NULL AND \"Topic\" IS NULL AND (\"LessonDateTo\" IS NULL OR \"LessonDateTo\" > \"LessonDateFrom\"))");
@@ -704,6 +729,12 @@ namespace NotMarket.Api.Migrations
                     b.Property<Guid>("RequestId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ReviewLeaseExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReviewLeaseId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("ReviewNote")
                         .HasMaxLength(800)
                         .HasColumnType("character varying(800)");
@@ -738,6 +769,11 @@ namespace NotMarket.Api.Migrations
 
                     b.HasIndex("Status");
 
+                    b.HasIndex("SellerId", "RequestId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_NoteSubmissions_ActiveSellerRequest")
+                        .HasFilter("\"Status\" IN ('Uploaded','AiReview','ManualReview','Approved','PdfGeneration','PdfGenerating','PdfGenerationFailed')");
+
                     b.HasIndex("Status", "CreatedAt");
 
                     b.ToTable("NoteSubmissions", null, t =>
@@ -746,6 +782,33 @@ namespace NotMarket.Api.Migrations
 
                             t.HasCheckConstraint("CK_NoteSubmissions_SalePrice", "\"SalePrice\" IS NULL OR \"SalePrice\" > 0");
                         });
+                });
+
+            modelBuilder.Entity("NotMarket.Api.Domain.NoteSubmissionAttempt", b =>
+                {
+                    b.Property<Guid>("SellerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Key")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("SubmissionId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("SellerId", "RequestId", "Key");
+
+                    b.HasIndex("RequestId");
+
+                    b.HasIndex("SubmissionId")
+                        .IsUnique();
+
+                    b.ToTable("NoteSubmissionAttempts");
                 });
 
             modelBuilder.Entity("NotMarket.Api.Domain.Order", b =>
@@ -886,6 +949,9 @@ namespace NotMarket.Api.Migrations
                         .HasColumnType("bigint");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<bool?>("IsTestAccount")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Path")
                         .IsRequired()
@@ -1061,6 +1127,23 @@ namespace NotMarket.Api.Migrations
                     b.Navigation("NoteSubmission");
                 });
 
+            modelBuilder.Entity("NotMarket.Api.Domain.NoteRequest", b =>
+                {
+                    b.HasOne("NotMarket.Api.Domain.AcademicProgram", null)
+                        .WithMany()
+                        .HasForeignKey("AcademicUnitId", "AcademicProgramId")
+                        .HasPrincipalKey("AcademicUnitId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_NoteRequests_CanonicalProgram");
+
+                    b.HasOne("NotMarket.Api.Domain.AcademicUnit", null)
+                        .WithMany()
+                        .HasForeignKey("UniversityId", "AcademicUnitId")
+                        .HasPrincipalKey("UniversityId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_NoteRequests_CanonicalUnit");
+                });
+
             modelBuilder.Entity("NotMarket.Api.Domain.NoteSubmission", b =>
                 {
                     b.HasOne("NotMarket.Api.Domain.NoteRequest", "Request")
@@ -1078,6 +1161,28 @@ namespace NotMarket.Api.Migrations
                     b.Navigation("Request");
 
                     b.Navigation("Seller");
+                });
+
+            modelBuilder.Entity("NotMarket.Api.Domain.NoteSubmissionAttempt", b =>
+                {
+                    b.HasOne("NotMarket.Api.Domain.NoteRequest", null)
+                        .WithMany()
+                        .HasForeignKey("RequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("NotMarket.Api.Domain.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("SellerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("NotMarket.Api.Domain.NoteSubmission", "Submission")
+                        .WithOne()
+                        .HasForeignKey("NotMarket.Api.Domain.NoteSubmissionAttempt", "SubmissionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Submission");
                 });
 
             modelBuilder.Entity("NotMarket.Api.Domain.Order", b =>

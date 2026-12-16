@@ -22,17 +22,24 @@ const contentLabels: Record<StudentReadyNote["contentType"], string> = {
 const date = new Intl.DateTimeFormat("tr-TR", { dateStyle: "medium" });
 const price = new Intl.NumberFormat("tr-TR", { style: "currency", currency: "TRY" });
 
-export default function StudentRequestProgressPanel({
-  requestId, progress, failed, initiallyOpen = false,
-}: {
+type ProgressPanelProps = {
   requestId: string;
   progress?: StudentRequestProgress;
   failed: boolean;
   initiallyOpen?: boolean;
-}) {
+};
+
+export default function StudentRequestProgressPanel(props: ProgressPanelProps) {
+  return <RequestProgressContent key={props.requestId} {...props} />;
+}
+
+function RequestProgressContent({
+  requestId, progress, failed, initiallyOpen = false,
+}: ProgressPanelProps) {
   const [open, setOpen] = useState(initiallyOpen);
   const [notes, setNotes] = useState<StudentReadyNote[] | null>(null);
   const [error, setError] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<StudentReadyNote | null>(null);
   const notesId = useId();
@@ -41,12 +48,20 @@ export default function StudentRequestProgressPanel({
   useEffect(() => {
     if (!open || !readyAt) return;
     const controller = new AbortController();
+    // Preserve the last successful list during same-request refreshes.
+    setError(false);
+    setLoading(true);
     studentApi.get<StudentReadyNote[]>(`/student/note-requests/${requestId}/ready-notes`, {
       signal: controller.signal,
     }).then(({ data }) => {
-      if (!controller.signal.aborted) setNotes(data);
+      if (!controller.signal.aborted) {
+        setError(false);
+        setNotes(data);
+      }
     }).catch(() => {
       if (!controller.signal.aborted) setError(true);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
   }, [open, requestId, readyAt, attempt]);
@@ -64,17 +79,28 @@ export default function StudentRequestProgressPanel({
       <p>{detail}</p>
       {progress.stage === "Ready" && <>
         <button className="secondary-button" type="button" aria-expanded={open} aria-controls={open ? notesId : undefined}
-          onClick={() => { setError(false); setNotes(null); setOpen(!open); }}>
+          onClick={() => setOpen(current => !current)}>
           <FileCheck2 size={16} aria-hidden="true" /> {open ? "Hazır notları gizle" : "Hazır notları gör"}
         </button>
         {open && <div className="request-preview-list" id={notesId}>
-          {error ? <div role="alert">
-            <p>Hazır notlar yüklenemedi.</p>
+          {loading && notes !== null &&
+            <p role="status">Hazır notlar güncelleniyor…</p>}
+          {error && <div role="alert">
+            <p>{notes === null
+              ? "Hazır notlar yüklenemedi."
+              : "Hazır notlar güncellenemedi. Son başarılı sonuçlar gösteriliyor."}</p>
             <button className="secondary-button" type="button" onClick={() => {
               setError(false);
-              setAttempt(attempt + 1);
+              setAttempt(current => current + 1);
             }}>Tekrar dene</button>
-          </div> : notes === null ? <p role="status">Notlar yükleniyor…</p>
+          </div>}
+          {notes !== null && !error &&
+            <button className="secondary-button" type="button"
+              disabled={loading}
+              onClick={() => setAttempt(current => current + 1)}>
+              Hazır notları yenile
+            </button>}
+          {notes === null ? (!error && <p role="status">Notlar yükleniyor…</p>)
             : notes.length === 0 ? <p>Şu anda görüntülenebilir not yok.</p>
               : notes.map((note) => <article className="request-preview-card" key={note.id}>
                 <div>
@@ -102,6 +128,7 @@ function NotePreviewDialog({ requestId, note, close }: {
   const titleId = useId();
   const [preview, setPreview] = useState<{ url: string; count: number } | null>(null);
   const [error, setError] = useState("");
+  const [retryAllowed, setRetryAllowed] = useState(true);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -118,6 +145,9 @@ function NotePreviewDialog({ requestId, note, close }: {
     const controller = new AbortController();
     let url: string | undefined;
     async function load() {
+      setError("");
+      setRetryAllowed(true);
+      setPreview(null);
       try {
         const response = await studentApi.get<Blob>(
           `/student/note-requests/${requestId}/ready-notes/${note.id}/preview`,
@@ -133,11 +163,22 @@ function NotePreviewDialog({ requestId, note, close }: {
           let reason = "Bu not için önizleme oluşturulamıyor.";
           try {
             const body = JSON.parse(await (err.response.data as Blob).text()) as { pageCount?: number };
-            if (body.pageCount === 1) reason = "Bu not tek sayfa. Tam içeriği paylaşmamak için önizleme gösterilmiyor.";
+            if (body.pageCount === 1) {
+              reason = "Bu not tek sayfa. Tam içeriği paylaşmamak için önizleme gösterilmiyor.";
+              setRetryAllowed(false);
+            }
           } catch { /* Keep the generic message if the response cannot be read. */ }
           if (!controller.signal.aborted) setError(reason);
+        } else if (isAxiosError(err) && (err.response?.status === 403 || err.response?.status === 404)) {
+          // Do not reveal whether a restricted note exists.
+          setRetryAllowed(false);
+          setError("Bu içerik görüntülenemiyor. Erişim durumunuzu kontrol edin veya destekle iletişime geçin.");
+        } else if (isAxiosError(err) && err.response?.status === 429) {
+          setError("Önizleme hizmeti yoğun. Kısa bir süre sonra yeniden deneyin.");
+        } else if (isAxiosError(err) && err.response?.status === 503) {
+          setError("Önizleme hizmetine şu anda ulaşılamıyor. Bağlantınızı kontrol edip yeniden deneyin.");
         } else {
-          setError("Önizleme şu anda açılamıyor. Notun erişimini ve bağlantınızı kontrol edip yeniden deneyin.");
+          setError("Önizleme şu anda açılamıyor. Bağlantınızı kontrol edip yeniden deneyin.");
         }
       }
     }
@@ -165,7 +206,7 @@ function NotePreviewDialog({ requestId, note, close }: {
       <iframe src={preview.url + "#toolbar=0"} title={`${note.title}: örnek PDF sayfası`} />
     </> : error ? <>
       <p role="alert">{error}</p>
-      {!error.startsWith("Bu not tek sayfa") && <button className="secondary-button" type="button"
+      {retryAllowed && <button className="secondary-button" type="button"
         onClick={() => { setError(""); setAttempt(attempt + 1); }}>Tekrar dene</button>}
     </> : <p role="status">Örnek PDF sayfası hazırlanıyor…</p>}
   </dialog>;

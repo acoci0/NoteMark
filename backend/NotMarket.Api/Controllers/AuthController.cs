@@ -19,8 +19,41 @@ public sealed class AuthController(
 {
     [HttpPost("student/register")]
     [EnableRateLimiting("StudentRegistration")]
-    public async Task<IActionResult> StudentRegister(
+    public Task<IActionResult> StudentRegister(
         [FromBody] StudentRegisterRequest request,
+        CancellationToken cancellationToken)
+        => RegisterStudentAsync(
+            request, false, null, cancellationToken);
+
+    [HttpPost("admin/test-student/register")]
+    [Microsoft.AspNetCore.Authorization.Authorize(
+        Policy = "AdminOnly")]
+    [EnableRateLimiting("StudentRegistration")]
+    public async Task<IActionResult> RegisterTestStudent(
+        [FromBody] StudentRegisterRequest request,
+        CancellationToken cancellationToken)
+    {
+        var actorClaim = User.FindFirst(
+            System.Security.Claims.ClaimTypes.NameIdentifier);
+
+        if (!Guid.TryParse(actorClaim?.Value, out var adminId))
+            return Unauthorized();
+
+        if (!await db.Users.AnyAsync(x =>
+                x.Id == adminId &&
+                x.Role == UserRole.Admin &&
+                x.Status == AccountStatus.Active,
+                cancellationToken))
+            return Forbid();
+
+        return await RegisterStudentAsync(
+            request, true, adminId, cancellationToken);
+    }
+
+    private async Task<IActionResult> RegisterStudentAsync(
+        StudentRegisterRequest request,
+        bool isTestAccount,
+        Guid? adminId,
         CancellationToken cancellationToken)
     {
         var firstName = request.FirstName?.Trim() ?? string.Empty;
@@ -61,12 +94,28 @@ public sealed class AuthController(
             DisplayName = displayName,
             PasswordHash = string.Empty,
             Role = UserRole.Student,
+            IsTestAccount = isTestAccount,
             Status = AccountStatus.Active
         };
         student.PasswordHash = new PasswordHasher<ApplicationUser>()
             .HashPassword(student, password);
 
         db.Users.Add(student);
+
+        if (isTestAccount)
+        {
+            db.AuditLogs.Add(new AuditLog
+            {
+                ActorUserId = adminId,
+                Action = "TEST_ACCOUNT_CREATED",
+                EntityType = nameof(ApplicationUser),
+                EntityId = student.Id.ToString(),
+                DetailsJson =
+                    System.Text.Json.JsonSerializer.Serialize(
+                        new { isTestAccount = true })
+            });
+        }
+
         try
         {
             await db.SaveChangesAsync(cancellationToken);

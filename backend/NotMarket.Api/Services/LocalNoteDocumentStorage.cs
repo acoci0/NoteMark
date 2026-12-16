@@ -11,39 +11,18 @@ public sealed class LocalNoteDocumentStorage(
             "notes");
 
     public async Task<string> SaveOriginalAsync(
-        Guid sellerId,
+        string relativePath,
         IFormFile file,
         CancellationToken cancellationToken)
     {
-        var directory =
-            Path.Combine(
-                _rootPath,
-                "original",
-                sellerId.ToString(),
-                DateTime.UtcNow.Year.ToString(),
-                DateTime.UtcNow.Month.ToString("00"));
+        if (!TryResolvePath(relativePath, out var fullPath))
+            throw new ArgumentException("Geçersiz dosya yolu.", nameof(relativePath));
 
-        Directory.CreateDirectory(
-            directory);
-
-        var fileName =
-            $"{Guid.NewGuid():N}.pdf";
-
-        var fullPath =
-            Path.Combine(
-                directory,
-                fileName);
-
-        await using var target =
-            CreateWriteStream(
-                fullPath);
-
-        await file.CopyToAsync(
-            target,
-            cancellationToken);
-
-        return ToRelativePath(
-            fullPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        await using var target = new FileStream(fullPath, FileMode.Create, FileAccess.Write,
+            FileShare.None, 81920, useAsync: true);
+        await file.CopyToAsync(target, cancellationToken);
+        return ToRelativePath(fullPath);
     }
 
     public async Task<string> SaveGeneratedAsync(

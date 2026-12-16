@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
 using NotMarket.Api.Contracts;
 using NotMarket.Api.Data;
@@ -14,12 +15,15 @@ namespace NotMarket.Api.Controllers;
 [ApiController]
 [Route("api/student/note-submissions")]
 [Authorize(Policy = "StudentOnly")]
+[TypeFilter(typeof(NotMarket.Api.Services.StudentPartitionFilter))]
 public sealed class StudentNoteSubmissionsController(
     AppDbContext db,
+    NotMarket.Api.Services.AccountPartitionService accountPartitions,
     INoteDocumentStorage storage,
     INoteReviewQueue reviewQueue,
     IOptions<OpenAiOptions> openAiOptions,
-    ILogger<StudentNoteSubmissionsController> logger)
+    ILogger<StudentNoteSubmissionsController> logger,
+    IStudentEligibilityService eligibility)
     : ControllerBase
 {
     /*
@@ -43,7 +47,7 @@ public sealed class StudentNoteSubmissionsController(
         }
 
         var submissions =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsForStudent(GetUserId())
                 .AsNoTracking()
                 .Where(
                     x =>
@@ -113,7 +117,7 @@ public sealed class StudentNoteSubmissionsController(
         }
 
         var submission =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsForStudent(GetUserId())
                 .AsNoTracking()
                 .Include(
                     x => x.Request)
@@ -186,7 +190,7 @@ public sealed class StudentNoteSubmissionsController(
         }
 
         var submission =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsForStudent(GetUserId())
                 .AsNoTracking()
                 .SingleOrDefaultAsync(
                     x =>
@@ -291,7 +295,7 @@ public sealed class StudentNoteSubmissionsController(
         }
 
         var submission =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsForStudent(GetUserId())
                 .AsNoTracking()
                 .Where(
                     x =>
@@ -354,6 +358,88 @@ public sealed class StudentNoteSubmissionsController(
                 true);
     }
 
+    // A missing row is not proof of failure: the multipart POST may not have
+    // reached the handler yet. Only a committed result or fence is definitive.
+    [HttpGet("attempts/{requestId:guid}/{key:guid}")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetAttempt(Guid requestId, Guid key, CancellationToken ct)
+    {
+        if (GetUserId() is not { } sellerId) return Unauthorized();
+        var attempt = await FindAttemptAsync(sellerId, requestId, key, ct);
+        return Ok(AttemptResult(attempt));
+    }
+
+    // An explicit user action, not a PDF retry. Fence the old key before the
+    // browser is allowed to create a new one. An in-flight writer wins.
+    [HttpPost("attempts/{requestId:guid}/{key:guid}/close")]
+    public async Task<IActionResult> CloseAttempt(Guid requestId, Guid key, CancellationToken ct)
+    {
+        if (GetUserId() is not { } sellerId) return Unauthorized();
+        if (requestId == Guid.Empty || key == Guid.Empty) return BadRequest();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await TryLockUploadAsync(sellerId, requestId, tx, ct))
+            return Ok(new { state = "unknown" });
+
+        var attempt = await FindAttemptAsync(sellerId, requestId, key, ct);
+        if (attempt is not null) return Ok(AttemptResult(attempt));
+
+        var request = await accountPartitions.RequestsForStudent(GetUserId()).AsNoTracking().SingleOrDefaultAsync(x =>
+            x.Id == requestId && x.BuyerId != sellerId, ct);
+        if (request is null || !await HasVerificationAsync(sellerId, request, ct))
+            return Ok(new { state = "unknown" });
+
+        // A previous process might have died after writing the object but
+        // before committing. The shared lock protects this unclaimed path.
+        await TryDeleteDocumentAsync(NoteOriginalPath.ForAttempt(sellerId, requestId, key));
+        db.NoteSubmissionAttempts.Add(new() { SellerId = sellerId, RequestId = requestId, Key = key });
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(CancellationToken.None);
+        return Ok(new { state = "failed" });
+    }
+
+    private Task<NoteSubmissionAttempt?> FindAttemptAsync(Guid sellerId, Guid requestId, Guid key, CancellationToken ct) =>
+        accountPartitions.AttemptsForStudent(GetUserId()).AsNoTracking().Include(x => x.Submission)
+            .SingleOrDefaultAsync(x => x.SellerId == sellerId && x.RequestId == requestId && x.Key == key, ct);
+
+    private static object AttemptResult(NoteSubmissionAttempt? attempt) => attempt switch
+    {
+        null => new { state = "unknown" },
+        { Submission: null } => new { state = "failed" },
+        { Submission: { } submission } => new { state = "saved", submission = CreatedResponse(submission) },
+    };
+
+    private static NoteSubmissionCreatedResponse CreatedResponse(NoteSubmission submission) =>
+        new(submission.Id, submission.RequestId, submission.Title, submission.Status.ToString(), submission.CreatedAt);
+
+    private async Task<bool> TryLockUploadAsync(
+        Guid sellerId, Guid requestId, IDbContextTransaction tx, CancellationToken ct)
+    {
+        // Transaction-level (also compatible with transaction poolers). All keys
+        // for a seller/request share the lock, not just exact replays.
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = tx.GetDbTransaction();
+        command.CommandText = "SELECT pg_try_advisory_xact_lock(hashtextextended(@scope, 810531))";
+        command.CommandTimeout = 5;
+        var scope = command.CreateParameter();
+        scope.ParameterName = "scope";
+        scope.Value = $"{sellerId:D}/{requestId:D}";
+        command.Parameters.Add(scope);
+        return await command.ExecuteScalarAsync(ct) is true;
+    }
+
+    private Task<bool> HasVerificationAsync(Guid sellerId, NoteRequest request, CancellationToken ct)
+    {
+        // SV03_CANONICAL_SUBMISSION
+        return eligibility.HasCanonicalMatchAsync(
+            sellerId,
+            new AcademicEligibilityScope(
+                request.UniversityId.GetValueOrDefault(),
+                request.AcademicUnitId.GetValueOrDefault(),
+                request.AcademicProgramId.GetValueOrDefault()),
+            eligibility.UtcNow,
+            ct);
+    }
+
     /*
      * Satıcı el yazısı not PDF'ini yükler.
      *
@@ -366,6 +452,7 @@ public sealed class StudentNoteSubmissionsController(
         Upload(
             [FromForm]
             NoteSubmissionUploadRequest upload,
+            [FromHeader(Name = "Idempotency-Key")] string? rawKey,
             CancellationToken cancellationToken)
     {
         var sellerId =
@@ -384,6 +471,22 @@ public sealed class StudentNoteSubmissionsController(
                     "Not talebi seçilmelidir."
             });
         }
+
+        if (string.IsNullOrWhiteSpace(rawKey))
+            return BadRequest(new { message = "PDF göndermek için sayfayı yenileyip tekrar deneyin.",
+                code = "idempotency_key_required" });
+        if (!Guid.TryParseExact(rawKey, "D", out var key) || key == Guid.Empty)
+            return BadRequest(new { message = "Geçersiz gönderim anahtarı." });
+
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (!await TryLockUploadAsync(sellerId.Value, upload.RequestId, tx, cancellationToken))
+            return Conflict(new { message = "Bu talep için bir gönderim işleniyor.", code = "upload_in_progress" });
+
+        var prior = await FindAttemptAsync(sellerId.Value, upload.RequestId, key, cancellationToken);
+        if (prior is not null)
+            return prior.Submission is { } saved
+                ? Accepted(CreatedResponse(saved))
+                : Conflict(new { message = "Bu gönderim denemesi kapatıldı.", code = "attempt_closed" });
 
         var title =
             upload.Title.Trim();
@@ -466,7 +569,7 @@ public sealed class StudentNoteSubmissionsController(
         }
 
         var noteRequest =
-            await db.NoteRequests
+            await accountPartitions.RequestsForStudent(GetUserId())
                 .AsNoTracking()
                 .SingleOrDefaultAsync(
                     x =>
@@ -512,33 +615,7 @@ public sealed class StudentNoteSubmissionsController(
          * ve bölüm için aktif öğrenci doğrulaması
          * bulunmalıdır.
          */
-        var now =
-            DateTimeOffset.UtcNow;
-
-        var hasActiveVerification =
-            await db.StudentVerifications
-                .AsNoTracking()
-                .AnyAsync(
-                    x =>
-                        x.UserId ==
-                            sellerId.Value &&
-
-                        x.Status ==
-                            VerificationStatus.Approved &&
-
-                        (
-                            x.ExpiresAt ==
-                                null ||
-                            x.ExpiresAt >
-                                now
-                        ) &&
-
-                        x.UniversityName ==
-                            noteRequest.UniversityName &&
-
-                        x.DepartmentName ==
-                            noteRequest.DepartmentName,
-                    cancellationToken);
+        var hasActiveVerification = await HasVerificationAsync(sellerId.Value, noteRequest, cancellationToken);
 
         if (!hasActiveVerification)
         {
@@ -569,7 +646,7 @@ public sealed class StudentNoteSubmissionsController(
             };
 
         var existingSubmission =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsForStudent(GetUserId())
                 .AsNoTracking()
                 .AnyAsync(
                     x =>
@@ -596,126 +673,100 @@ public sealed class StudentNoteSubmissionsController(
          * Orijinal satıcı PDF'i private storage
          * alanına kaydedilir.
          */
-        var relativePath =
-            await storage.SaveOriginalAsync(
-                sellerId.Value,
-                upload.Document,
-                cancellationToken);
-
-        // Re-check against the deadline after the upload, even when the expiry worker is asleep.
-        var deadlineCheck = DateTimeOffset.UtcNow;
-        var stillActive = await db.NoteRequests.AsNoTracking()
-            .AnyAsync(x => x.Id == noteRequest.Id &&
-                           x.LifecycleStatus == NoteRequestLifecycle.Active &&
-                           (x.ExpiresAt == null || x.ExpiresAt > deadlineCheck),
-                      cancellationToken);
-        if (!stillActive)
+        var relativePath = NoteOriginalPath.ForAttempt(sellerId.Value, noteRequest.Id, key);
+        var committing = false;
+        var submission = new NoteSubmission
         {
-            await TryDeleteDocumentAsync(relativePath);
-            return Conflict(new { message = "Talep yükleme sırasında kapatıldı veya beklemeye alındı." });
-        }
+            RequestId = noteRequest.Id,
+            SellerId = sellerId.Value,
+            Title = title,
+            OriginalBlobPath = "",
+            Status = NoteSubmissionStatus.Uploaded
+        };
 
-        var submission =
-            new NoteSubmission
+        try
+        {
+            relativePath = await storage.SaveOriginalAsync(relativePath, upload.Document, cancellationToken);
+            submission.OriginalBlobPath = relativePath;
+
+            // Re-check after external I/O, including when the expiry worker is asleep.
+            var deadlineCheck = DateTimeOffset.UtcNow;
+            var stillActive = await accountPartitions.RequestsForStudent(GetUserId()).AsNoTracking()
+                .AnyAsync(x => x.Id == noteRequest.Id &&
+                               x.LifecycleStatus == NoteRequestLifecycle.Active &&
+                               (x.ExpiresAt == null || x.ExpiresAt > deadlineCheck), cancellationToken);
+            if (!stillActive)
             {
-                RequestId =
-                    noteRequest.Id,
+                await TryDeleteDocumentAsync(relativePath);
+                return Conflict(new { message = "Talep yükleme sırasında kapatıldı veya beklemeye alındı." });
+            }
 
-                SellerId =
-                    sellerId.Value,
+            // Revalidate the current academic scope
+            // after writing the PDF and before persisting
+            // the submission and its idempotency record.
+            var activeCanonicalVerifications =
+                eligibility.ActiveCanonicalFor(
+                    sellerId.Value, eligibility.UtcNow);
 
-                Title =
-                    title,
-
-                OriginalBlobPath =
-                    relativePath,
-
-                GeneratedPdfBlobPath =
-                    null,
-
-                SalePrice =
-                    null,
-
-                Status =
-                    NoteSubmissionStatus.Uploaded
-            };
-
-        db.NoteSubmissions.Add(
-            submission);
-
-        try
-        {
-            await db.SaveChangesAsync(
-                cancellationToken);
-        }
-        catch
-        {
-            await TryDeleteDocumentAsync(
-                relativePath);
-
-            throw;
-        }
-
-        /*
-         * Veritabanı kaydı başarıyla oluşturulan
-         * not AI inceleme kuyruğuna gönderilir.
-         */
-        try
-        {
-            using var enqueueTimeout =
-                CancellationTokenSource
-                    .CreateLinkedTokenSource(
+            var stillEligible =
+                await accountPartitions.RequestsForStudent(GetUserId()).AsNoTracking()
+                    .AnyAsync(x =>
+                        x.Id == noteRequest.Id &&
+                        x.UniversityId != null &&
+                        x.AcademicUnitId != null &&
+                        x.AcademicProgramId != null &&
+                        x.UniversityId == noteRequest.UniversityId &&
+                        x.AcademicUnitId == noteRequest.AcademicUnitId &&
+                        x.AcademicProgramId == noteRequest.AcademicProgramId &&
+                        activeCanonicalVerifications.Any(v =>
+                            v.UniversityId == x.UniversityId &&
+                            v.AcademicUnitId == x.AcademicUnitId &&
+                            v.AcademicProgramId == x.AcademicProgramId),
                         cancellationToken);
 
-            enqueueTimeout.CancelAfter(
-                TimeSpan.FromSeconds(10));
+            if (!stillEligible)
+            {
+                await TryDeleteDocumentAsync(relativePath);
 
-            await reviewQueue.EnqueueAsync(
-                submission.Id,
-                enqueueTimeout.Token);
+                return StatusCode(
+                    StatusCodes.Status403Forbidden,
+                    new
+                    {
+                        message =
+                            "Bu talebe not gönderebilmek için ilgili üniversite ve bölümde aktif öğrenci doğrulamanız bulunmalıdır."
+                    });
+            }
+
+            db.NoteSubmissions.Add(submission);
+            db.NoteSubmissionAttempts.Add(new()
+            {
+                SellerId = sellerId.Value, RequestId = noteRequest.Id, Key = key,
+                SubmissionId = submission.Id
+            });
+            await db.SaveChangesAsync(cancellationToken);
+            committing = true;
+            await tx.CommitAsync(CancellationToken.None);
         }
         catch
         {
-            /*
-             * Kuyruğa ekleme başarısızsa henüz
-             * AI işlemi başlamadığı için kayıt ve
-             * dosya geri alınır.
-             */
-            db.NoteSubmissions.Remove(
-                submission);
-
-            try
-            {
-                await db.SaveChangesAsync(
-                    CancellationToken.None);
-            }
-            catch (Exception cleanupException)
-            {
-                logger.LogError(
-                    cleanupException,
-                    "Kuyruğa eklenemeyen not kaydı temizlenemedi. NoteSubmissionId: {NoteSubmissionId}",
-                    submission.Id);
-            }
-
-            await TryDeleteDocumentAsync(
-                relativePath);
-
+            // Never delete a file if COMMIT might already have reached PostgreSQL.
+            if (!committing) await TryDeleteDocumentAsync(relativePath);
             throw;
         }
 
-        var response =
-            new NoteSubmissionCreatedResponse(
-                submission.Id,
-                submission.RequestId,
-                submission.Title,
-                submission.Status.ToString(),
-                submission.CreatedAt);
+        try
+        {
+            using var enqueueTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await reviewQueue.EnqueueAsync(submission.Id, enqueueTimeout.Token);
+        }
+        catch (Exception exception)
+        {
+            // The committed row and file remain authoritative and recoverable by
+            // the worker. Losing a response must never undo a saved submission.
+            logger.LogWarning(exception, "Kaydedilen not kuyruğa eklenemedi: {NoteSubmissionId}", submission.Id);
+        }
 
-        /*
-         * AI incelemesi arka planda devam ettiği
-         * için 202 Accepted döndürülür.
-         */
-        return Accepted(response);
+        return Accepted(CreatedResponse(submission));
     }
 
     private static string?
@@ -816,9 +867,8 @@ public sealed class StudentNoteSubmissionsController(
     {
         try
         {
-            await storage.DeleteAsync(
-                relativePath,
-                CancellationToken.None);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await storage.DeleteAsync(relativePath, timeout.Token);
         }
         catch (Exception exception)
         {

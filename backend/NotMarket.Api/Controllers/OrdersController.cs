@@ -13,9 +13,12 @@ namespace NotMarket.Api.Controllers;
 [ApiController]
 [Route("api/orders")]
 [Authorize(Policy = "StudentOnly")]
+[TypeFilter(typeof(NotMarket.Api.Services.StudentPartitionFilter))]
 public sealed class OrdersController(
     AppDbContext db,
-    INoteDocumentStorage storage) : ControllerBase
+    NotMarket.Api.Services.AccountPartitionService accountPartitions,
+    INoteDocumentStorage storage,
+    IStudentEligibilityService eligibility) : ControllerBase
 {
     /*
      * Platformun her satıştan aldığı
@@ -44,7 +47,7 @@ public sealed class OrdersController(
         }
 
         var orders =
-            await db.Orders
+            await accountPartitions.OrdersForStudent(GetUserId())
                 .AsNoTracking()
                 .Where(
                     x =>
@@ -90,7 +93,7 @@ public sealed class OrdersController(
         }
 
         var order =
-            await db.Orders
+            await accountPartitions.OrdersForStudent(GetUserId())
                 .AsNoTracking()
                 .Where(
                     x =>
@@ -130,11 +133,11 @@ public sealed class OrdersController(
         if (buyerId is null)
             return Unauthorized();
 
-        if (!await db.Users.AnyAsync(
+        if (!await accountPartitions.UsersForStudent(GetUserId()).AnyAsync(
                 x => x.Id == buyerId && x.Status == AccountStatus.Active, cancellationToken))
             return Forbid();
 
-        var order = db.Orders.Where(x => x.Id == orderId && x.BuyerId == buyerId);
+        var order = accountPartitions.OrdersForStudent(GetUserId()).Where(x => x.Id == orderId && x.BuyerId == buyerId);
         var now = DateTimeOffset.UtcNow;
         var updated = await order
             .Where(x => x.Status == OrderStatus.PendingPayment && x.Payment == null)
@@ -182,7 +185,7 @@ public sealed class OrdersController(
          * alınmış veya kapatılmış olabilir.
          */
         var buyerIsActive =
-            await db.Users
+            await accountPartitions.UsersForStudent(GetUserId())
                 .AsNoTracking()
                 .AnyAsync(
                     x =>
@@ -202,7 +205,7 @@ public sealed class OrdersController(
          * öğrenmesi engellenir.
          */
         var order =
-            await db.Orders
+            await accountPartitions.OrdersForStudent(GetUserId())
                 .AsNoTracking()
                 .Include(
                     x => x.Payment)
@@ -341,7 +344,7 @@ public sealed class OrdersController(
          * veritabanından kontrol edilir.
          */
         var buyerIsActive =
-            await db.Users
+            await accountPartitions.UsersForStudent(GetUserId())
                 .AsNoTracking()
                 .AnyAsync(
                     x =>
@@ -356,7 +359,7 @@ public sealed class OrdersController(
         }
 
         var note =
-            await db.NoteSubmissions
+            await accountPartitions.SubmissionsForStudent(GetUserId())
                 .AsNoTracking()
                 .Include(x => x.Request)
                 .Include(x => x.Seller)
@@ -431,26 +434,17 @@ public sealed class OrdersController(
          *
          * öğrenci doğrulaması bulunmalıdır.
          */
-        var hasMatchingVerification =
-            await db.StudentVerifications
-                .AsNoTracking()
-                .AnyAsync(
-                    x =>
-                        x.UserId ==
-                            buyerId.Value &&
-                        x.Status ==
-                            VerificationStatus.Approved &&
-                        (
-                            x.ExpiresAt == null ||
-                            x.ExpiresAt > now
-                        ) &&
-                        x.UniversityName ==
-                            note.Request.UniversityName &&
-                        x.DepartmentName ==
-                            note.Request.DepartmentName,
-                    cancellationToken);
+        var eligibilityDecision =
+            await eligibility.DecideCanonicalAsync(
+                buyerId.Value,
+                new AcademicEligibilityScope(
+                    note.Request.UniversityId.GetValueOrDefault(),
+                    note.Request.AcademicUnitId.GetValueOrDefault(),
+                    note.Request.AcademicProgramId.GetValueOrDefault()),
+                now,
+                cancellationToken);
 
-        if (!hasMatchingVerification)
+        if (!eligibilityDecision.IsAllowed)
         {
             return StatusCode(
                 StatusCodes.Status403Forbidden,
@@ -466,7 +460,7 @@ public sealed class OrdersController(
          * bir aktif siparişe sahip olabilir.
          */
         var activeOrderExists =
-            await db.Orders
+            await accountPartitions.OrdersForStudent(GetUserId())
                 .AsNoTracking()
                 .AnyAsync(
                     x =>

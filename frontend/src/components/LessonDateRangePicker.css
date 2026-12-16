@@ -96,3 +96,8 @@
   font-size: .71rem;
 }
 .lesson-range__footer button { padding: .22rem .32rem; text-decoration: underline; }
+
+/* B1: Range validation belongs to its trigger, not the page-level banner. */
+.lesson-range__trigger[aria-invalid="true"] { border-color: var(--student-danger, #c0392b); }
+.lesson-range__error { margin: 0; color: var(--student-danger, #bb3232); font-size: .82rem; line-height: 1.45; font-weight: 600; }
+.lesson-range__footer [role="status"] { min-width: 0; overflow-wrap: anywhere; font-size: .78rem; line-height: 1.4; }

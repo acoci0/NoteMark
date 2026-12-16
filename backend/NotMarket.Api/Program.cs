@@ -116,6 +116,11 @@ builder.Services
  * Controller ve OpenAPI
  */
 builder.Services.AddControllers();
+builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
+builder.Services.AddSingleton<VerificationClock>();
+builder.Services.AddScoped<
+    IStudentEligibilityService,
+    StudentEligibilityService>();
 builder.Services.AddOpenApi();
 
 /*
@@ -331,8 +336,10 @@ builder.Services.AddSingleton<
 /*
  * Kuyruktaki notları arka planda işler.
  */
+builder.Services.AddSingleton<NoteReviewLease>();
 builder.Services.AddHostedService<
     NoteReviewBackgroundService>();
+builder.Services.AddScoped<AccountPartitionService>();
 builder.Services.AddHostedService<NoteRequestExpiryService>();
 
 /*

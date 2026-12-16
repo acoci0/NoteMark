@@ -18,6 +18,10 @@ public sealed class ApplicationUser
 
     public AccountStatus Status { get; set; } = AccountStatus.Active;
 
+    // Null identifies an existing account awaiting controlled classification.
+    // Never infer account classification from display names or email patterns.
+    public bool? IsTestAccount { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public DateTimeOffset? LastLoginAt { get; set; }

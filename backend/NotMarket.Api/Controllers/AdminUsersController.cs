@@ -415,6 +415,121 @@ public sealed class AdminUsersController(
         return NoContent();
     }
 
+
+    public sealed record AccountClassificationRequest(
+        bool? IsTestAccount);
+
+    [HttpGet("account-classification")]
+    public async Task<IActionResult> GetAccountClassifications(
+        CancellationToken cancellationToken,
+        [FromQuery] int skip = 0,
+        [FromQuery] int take = 100)
+    {
+        if (!await IsActiveClassificationAdminAsync(
+                cancellationToken))
+            return Forbid();
+
+        if (skip < 0 || take < 1 || take > 100)
+            return BadRequest();
+
+        var users = await db.Users
+            .AsNoTracking()
+            .Where(x => x.Role == UserRole.Student)
+            .OrderBy(x => x.CreatedAt)
+            .ThenBy(x => x.Id)
+            .Skip(skip)
+            .Take(take)
+            .Select(x => new
+            {
+                x.Id,
+                x.Email,
+                x.DisplayName,
+                x.IsTestAccount,
+                x.CreatedAt
+            })
+            .ToListAsync(cancellationToken);
+
+        return Ok(users);
+    }
+
+    [HttpPatch("{userId:guid}/account-classification")]
+    public async Task<IActionResult> ClassifyAccount(
+        Guid userId,
+        [FromBody] AccountClassificationRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!await IsActiveClassificationAdminAsync(
+                cancellationToken))
+            return Forbid();
+
+        if (request.IsTestAccount is not bool classification)
+            return BadRequest(new
+            {
+                code = "CLASSIFICATION_REQUIRED"
+            });
+
+        await using var transaction =
+            await db.Database.BeginTransactionAsync(
+                cancellationToken);
+
+        var changed = await db.Users
+            .Where(x =>
+                x.Id == userId &&
+                x.Role == UserRole.Student &&
+                x.IsTestAccount == null)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(
+                    x => x.IsTestAccount,
+                    (bool?)classification),
+                cancellationToken);
+
+        if (changed == 0)
+        {
+            var existing = await db.Users
+                .AsNoTracking()
+                .Where(x =>
+                    x.Id == userId &&
+                    x.Role == UserRole.Student)
+                .Select(x => new { x.IsTestAccount })
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (existing is null)
+                return NotFound();
+
+            if (existing.IsTestAccount == classification)
+                return NoContent();
+
+            return Conflict(new
+            {
+                code = "ACCOUNT_CLASSIFICATION_IMMUTABLE"
+            });
+        }
+
+        await auditService.WriteAsync(
+            GetAdminId(),
+            "ACCOUNT_CLASSIFIED",
+            nameof(ApplicationUser),
+            userId.ToString(),
+            new { isTestAccount = classification },
+            cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
+
+        return NoContent();
+    }
+
+    private Task<bool> IsActiveClassificationAdminAsync(
+        CancellationToken cancellationToken)
+    {
+        var adminId = GetAdminId();
+
+        return db.Users.AnyAsync(x =>
+            x.Id == adminId &&
+            x.Role == UserRole.Admin &&
+            x.Status == AccountStatus.Active,
+            cancellationToken);
+    }
+
     private Guid? GetAdminId()
     {
         var value = User.FindFirstValue(ClaimTypes.NameIdentifier);

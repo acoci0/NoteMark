@@ -34,8 +34,34 @@ import type {
 } from "../types";
 
 type ApiErrorResponse = {
+  code?: string;
   message?: string;
 };
+
+type VerificationField = "university" | "unit" | "program" | "date" | "file";
+
+const VERIFICATION_FIELDS: Record<VerificationField, string> = {
+  university: "#notmarket-university-search",
+  unit: "#notmarket-academic-unit-search",
+  program: "#notmarket-academic-program-search",
+  date: 'input[name="notmarket-document-issue-date"]',
+  file: 'input[name="notmarket-student-document"]',
+};
+
+const UNCERTAIN_NOTICE = "Gönderimin sonucu henüz doğrulanamadı. Listede bir başvuru görünmesi veya görünmemesi, bu PDF'nin sonucunu kanıtlamaz. Yeniden belge göndermeden önce durumu tekrar kontrol edin.";
+
+// Only the uncertainty flag is persisted, not the PDF or form contents.
+function readPendingVerification(key: string): boolean {
+  try { return window.sessionStorage.getItem(key) === "1"; }
+  catch { return false; }
+}
+
+function isDefiniteVerificationRejection(error: unknown): boolean {
+  if (!isAxiosError<ApiErrorResponse>(error) || !error.response) return false;
+  const { status, data } = error.response;
+  return (status === 400 && (data?.code === "INVALID_DOCUMENT" || data?.code === "INVALID_DOCUMENT_DATE")) ||
+    (status === 409 && (data?.code === "DUPLICATE_DOCUMENT" || data?.code === "PENDING_VERIFICATION" || data?.code === "ACTIVE_VERIFICATION"));
+}
 
 type ActiveStudentResponse = {
   activeCount: number;
@@ -101,8 +127,13 @@ export default function StudentProfilePage() {
   const [showForm, setShowForm] =
     useState(false);
 
-  const [submitting, setSubmitting] =
-    useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const submissionLock = useRef(false);
+  const pendingVerificationKey = `notmark-verification-uncertain:${student?.id ?? "unknown"}`;
+  const [pendingAttempt, setPendingAttempt] = useState(() => readPendingVerification(pendingVerificationKey));
+  const [fieldError, setFieldError] = useState<{ field: VerificationField; text: string } | null>(null);
+  const [submissionError, setSubmissionError] = useState(pendingAttempt ? UNCERTAIN_NOTICE : "");
+  const formLocked = submitting || pendingAttempt;
 
   const [deletingId, setDeletingId] =
     useState<string | null>(null);
@@ -1148,160 +1179,163 @@ export default function StudentProfilePage() {
 
     setDocumentIssueDate("");
     setDocument(null);
+    setFieldError(null);
+    setSubmissionError("");
   };
 
   /*
    * Yeni doğrulama gönderimi.
    */
-  const submit = async (
-    event: FormEvent<HTMLFormElement>
-  ) => {
-    event.preventDefault();
+  const showFieldError = (field: VerificationField, text: string) => {
+    setFieldError({ field, text });
+    window.document.querySelector<HTMLElement>(VERIFICATION_FIELDS[field])?.focus();
+  };
 
-    if (
-      !selectedUniversity ||
-      universityQuery.trim() !==
-        selectedUniversity.name
-    ) {
-      setMessage(
-        "Lütfen arama sonuçlarından geçerli bir Türkiye üniversitesi seçin."
-      );
+  const readVerificationList = async () => {
+    const { data } = await studentApi.get<StudentVerificationItem[]>("/student/verifications");
+    if (!Array.isArray(data)) throw new Error("Invalid verification list");
+    setItems(data);
+    return data;
+  };
 
-      return;
+  const clearPendingSubmission = () => {
+    window.sessionStorage.removeItem(pendingVerificationKey);
+    setPendingAttempt(false);
+  };
+
+  const completeSubmission = (notice: string) => {
+    clearPendingSubmission();
+    resetForm();
+    setShowForm(false);
+    setMessage(notice);
+  };
+
+  // The list exposes neither a request correlation ID nor the PDF hash.
+  // A matching row could be from another tab. GET can refresh the list but
+  // cannot determine this upload's result, even when the list is empty.
+  const reconcileSubmission = async () => {
+    try {
+      await readVerificationList();
+    } catch {
+      // A failed read is also inconclusive.
     }
+    setSubmissionError(UNCERTAIN_NOTICE);
+  };
 
-    if (
-      !selectedAcademicUnit ||
-      academicUnitQuery.trim() !==
-        selectedAcademicUnit.name
-    ) {
-      setMessage(
-        "Lütfen seçilen üniversiteye bağlı geçerli bir fakülte veya akademik birim seçin."
-      );
-
-      return;
-    }
-
-    if (
-      !selectedAcademicProgram ||
-      academicProgramQuery.trim() !==
-        selectedAcademicProgram.name
-    ) {
-      setMessage(
-        "Lütfen seçilen akademik birime bağlı geçerli bir bölüm veya program seçin."
-      );
-
-      return;
-    }
-
-    if (!documentIssueDate) {
-      setMessage(
-        "Belge tarihini seçmelisiniz."
-      );
-
-      return;
-    }
-
-    const minimumDocumentDate =
-      getMinimumDocumentDateInputValue();
-
-    const today =
-      getTodayInputValue();
-
-    if (
-      documentIssueDate <
-        minimumDocumentDate ||
-      documentIssueDate > today
-    ) {
-      setMessage(
-        "Öğrenci belgesi son 30 gün içinde alınmış olmalıdır."
-      );
-
-      return;
-    }
-
-    if (!document) {
-      setMessage(
-        "Öğrenci belgesi PDF dosyasını seçmelisiniz."
-      );
-
-      return;
-    }
-
-    if (
-      document.type !== "application/pdf" &&
-      !document.name
-        .toLocaleLowerCase("tr-TR")
-        .endsWith(".pdf")
-    ) {
-      setMessage(
-        "Öğrenci belgesi PDF formatında olmalıdır."
-      );
-
-      return;
-    }
-
-    if (document.size > MAX_FILE_SIZE) {
-      setMessage(
-        "Öğrenci belgesi en fazla 10 MB olabilir."
-      );
-
-      return;
-    }
-
+  const checkSubmissionStatus = async () => {
+    if (!pendingAttempt || submissionLock.current) return;
+    submissionLock.current = true;
     setSubmitting(true);
+    setSubmissionError("");
+    try {
+      await reconcileSubmission();
+    } finally {
+      submissionLock.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (submissionLock.current || pendingAttempt) return;
+    setFieldError(null);
+    setSubmissionError("");
     setMessage("");
 
+    if (!selectedUniversity || universityQuery.trim() !== selectedUniversity.name) {
+      showFieldError("university", "Arama sonuçlarından geçerli bir Türkiye üniversitesi seçin.");
+      return;
+    }
+    if (!selectedAcademicUnit || academicUnitQuery.trim() !== selectedAcademicUnit.name) {
+      showFieldError("unit", "Üniversiteye bağlı geçerli bir akademik birim seçin.");
+      return;
+    }
+    if (!selectedAcademicProgram || academicProgramQuery.trim() !== selectedAcademicProgram.name) {
+      showFieldError("program", "Akademik birime bağlı geçerli bir bölüm veya program seçin.");
+      return;
+    }
+    if (!documentIssueDate) {
+      showFieldError("date", "Belge tarihini seçmelisiniz.");
+      return;
+    }
+    if (documentIssueDate > getTodayInputValue()) {
+      showFieldError("date", "Belge tarihi gelecekte olamaz.");
+      return;
+    }
+    if (documentIssueDate < getMinimumDocumentDateInputValue()) {
+      showFieldError("date", "Öğrenci belgesi son 30 gün içinde alınmış olmalıdır.");
+      return;
+    }
+    if (!document) {
+      showFieldError("file", "Öğrenci belgesi PDF dosyasını seçmelisiniz.");
+      return;
+    }
+    if (!document.name.toLowerCase().endsWith(".pdf")) {
+      showFieldError("file", "Öğrenci belgesi PDF formatında olmalıdır.");
+      return;
+    }
+    if (document.size === 0 || document.size > MAX_FILE_SIZE) {
+      showFieldError("file", document.size === 0
+        ? "Öğrenci belgesi dosyası boş olamaz."
+        : "Öğrenci belgesi en fazla 10 MB olabilir.");
+      return;
+    }
+
+    // Lock synchronously before the first await; React's disabled state alone
+    // is not a sufficient guard against two submit events in the same tick.
+    submissionLock.current = true;
+    setSubmitting(true);
+    let postStarted = false;
     try {
-      const formData =
-        new FormData();
+      // Establish a fresh baseline. If this read fails, no POST has started.
+      const previous = await readVerificationList();
+      const previousIds = new Set(previous.map((record) => record.id));
+      const formData = new FormData();
+      formData.append("UniversityId", selectedUniversity.id);
+      formData.append("AcademicUnitId", selectedAcademicUnit.id);
+      formData.append("AcademicProgramId", selectedAcademicProgram.id);
+      formData.append("DocumentIssueDate", documentIssueDate);
+      formData.append("Document", document);
 
-      formData.append(
-        "UniversityId",
-        selectedUniversity.id
-      );
-
-      formData.append(
-        "AcademicUnitId",
-        selectedAcademicUnit.id
-      );
-
-      formData.append(
-        "AcademicProgramId",
-        selectedAcademicProgram.id
-      );
-
-      formData.append(
-        "DocumentIssueDate",
-        documentIssueDate
-      );
-
-      formData.append(
-        "Document",
-        document
-      );
-
-      await studentApi.post(
-        "/student/verifications",
-        formData
-      );
-
-      resetForm();
-      setShowForm(false);
-
-      setMessage(
-        "Öğrenci belgeniz incelemeye gönderildi."
-      );
-
-      await load();
+      // Persist before invoking POST so even a reload during transmission
+      // cannot turn an uncertain outcome into a new upload in this tab.
+      window.sessionStorage.setItem(pendingVerificationKey, "1");
+      postStarted = true;
+      const response = await studentApi.post<StudentVerificationItem>("/student/verifications", formData);
+      const created = response.data;
+      if (response.status === 201 && typeof created?.id === "string" && created.id &&
+          !previousIds.has(created.id) && created.status === "Pending") {
+        setItems((current) => [created, ...current.filter((record) => record.id !== created.id)]);
+        completeSubmission("Öğrenci belgeniz incelemeye gönderildi.");
+      } else {
+        setPendingAttempt(true);
+        await reconcileSubmission();
+      }
     } catch (error: unknown) {
-      setMessage(
-        getErrorMessage(
-          error,
-          "Belge yüklenirken hata oluştu."
-        )
-      );
+      if (!postStarted) {
+        setSubmissionError("Başvuru durumu alınamadı. Belgeniz gönderilmedi. Bağlantınızı kontrol edip tekrar deneyin.");
+      } else if (isDefiniteVerificationRejection(error) && isAxiosError<ApiErrorResponse>(error) && error.response) {
+        clearPendingSubmission();
+        const code = error.response.data?.code;
+        const text = getErrorMessage(error, "Belge gönderilemedi. Bilgileri kontrol edip tekrar deneyin.");
+        if (code === "INVALID_DOCUMENT") {
+          setFieldError({ field: "file", text });
+        } else if (code === "INVALID_DOCUMENT_DATE") {
+          setFieldError({ field: "date", text });
+        } else {
+          setSubmissionError(text);
+        }
+        if (error.response.status === 409) {
+          try { await readVerificationList(); } catch { /* preserve the server rejection */ }
+        }
+      } else {
+        // Timeout, lost response, 5xx or other ambiguous transport outcome.
+        // Never retry the POST automatically, even if GET returns an empty list.
+        setPendingAttempt(true);
+        await reconcileSubmission();
+      }
     } finally {
+      submissionLock.current = false;
       setSubmitting(false);
     }
   };
@@ -1453,6 +1487,7 @@ export default function StudentProfilePage() {
   };
 
   const toggleForm = () => {
+    if (submissionLock.current || pendingAttempt) return;
     const nextValue =
       !showForm;
 
@@ -2110,6 +2145,7 @@ export default function StudentProfilePage() {
             className="primary-button nm-action nm-action--accent"
             type="button"
             onClick={toggleForm}
+            disabled={formLocked}
           >
             <Plus size={17} />
 
@@ -2119,16 +2155,31 @@ export default function StudentProfilePage() {
           </button>
         </div>
 
+        {!showForm && pendingAttempt && (
+          <div className="student-verification-form" aria-busy={submitting}>
+            <p id="i13-submission-error" role="alert" className="nm-feedback nm-feedback--error">
+              {submissionError || UNCERTAIN_NOTICE}
+            </p>
+            <p>Sayfa yenilendiği için seçili dosya artık tarayıcıda bulunmuyor. Başvuru listenizi kontrol edebilirsiniz.</p>
+            <button type="button" className="primary-button nm-action nm-action--green" disabled={submitting} onClick={() => void checkSubmissionStatus()}>
+              {submitting ? "Durum kontrol ediliyor…" : "Durumu tekrar kontrol et"}
+            </button>
+          </div>
+        )}
+
         {showForm && (
           <form
             className="student-verification-form"
             onSubmit={submit}
+            noValidate
+            aria-busy={submitting}
             autoComplete="off"
           >
             <h3>
               Yeni öğrenci doğrulaması
             </h3>
 
+            <fieldset disabled={formLocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <div className="student-form-grid">
               <label className="university-autocomplete">
                 <span id="university-field-label">
@@ -2140,13 +2191,15 @@ export default function StudentProfilePage() {
                     ref={universityEditorRef}
                     id="notmarket-university-search"
                     className="university-autocomplete__editor"
-                    contentEditable
+                    contentEditable={!formLocked}
                     suppressContentEditableWarning
-                    tabIndex={0}
+                    tabIndex={formLocked ? -1 : 0}
                     data-placeholder="Üniversite adını yazın"
                     role="combobox"
                     aria-labelledby="university-field-label"
                     aria-required="true"
+                    aria-invalid={fieldError?.field === "university"}
+                    aria-describedby={fieldError?.field === "university" ? "i13-academic-error" : undefined}
                     aria-autocomplete="list"
                     aria-haspopup="listbox"
                     aria-expanded={
@@ -2348,17 +2401,9 @@ export default function StudentProfilePage() {
                     ref={academicUnitEditorRef}
                     id="notmarket-academic-unit-search"
                     className="university-autocomplete__editor"
-                    contentEditable={
-                      Boolean(
-                        selectedUniversity
-                      )
-                    }
+                    contentEditable={!formLocked && Boolean(selectedUniversity)}
                     suppressContentEditableWarning
-                    tabIndex={
-                      selectedUniversity
-                        ? 0
-                        : -1
-                    }
+                    tabIndex={!formLocked && selectedUniversity ? 0 : -1}
                     data-placeholder={
                       selectedUniversity
                         ? "Fakülte veya akademik birim yazın"
@@ -2367,6 +2412,8 @@ export default function StudentProfilePage() {
                     role="combobox"
                     aria-labelledby="academic-unit-field-label"
                     aria-required="true"
+                    aria-invalid={fieldError?.field === "unit"}
+                    aria-describedby={fieldError?.field === "unit" ? "i13-academic-error" : undefined}
                     aria-disabled={
                       !selectedUniversity
                     }
@@ -2587,17 +2634,9 @@ export default function StudentProfilePage() {
                     ref={academicProgramEditorRef}
                     id="notmarket-academic-program-search"
                     className="university-autocomplete__editor"
-                    contentEditable={
-                      Boolean(
-                        selectedAcademicUnit
-                      )
-                    }
+                    contentEditable={!formLocked && Boolean(selectedAcademicUnit)}
                     suppressContentEditableWarning
-                    tabIndex={
-                      selectedAcademicUnit
-                        ? 0
-                        : -1
-                    }
+                    tabIndex={!formLocked && selectedAcademicUnit ? 0 : -1}
                     data-placeholder={
                       selectedAcademicUnit
                         ? "Bölüm veya program yazın"
@@ -2606,6 +2645,8 @@ export default function StudentProfilePage() {
                     role="combobox"
                     aria-labelledby="academic-program-field-label"
                     aria-required="true"
+                    aria-invalid={fieldError?.field === "program"}
+                    aria-describedby={fieldError?.field === "program" ? "i13-academic-error" : undefined}
                     aria-disabled={
                       !selectedAcademicUnit
                     }
@@ -2826,6 +2867,8 @@ export default function StudentProfilePage() {
 
                 <input
                   name="notmarket-document-issue-date"
+                  aria-describedby={fieldError?.field === "date" ? "i13-date-help i13-date-error" : "i13-date-help"}
+                  aria-invalid={fieldError?.field === "date"}
                   type="date"
                   value={documentIssueDate}
                   min={
@@ -2835,13 +2878,14 @@ export default function StudentProfilePage() {
                     getTodayInputValue()
                   }
                   autoComplete="off"
-                  onChange={(event) =>
-                    setDocumentIssueDate(
-                      event.target.value
-                    )
-                  }
+                  onChange={(event) => {
+                    setDocumentIssueDate(event.target.value);
+                    setFieldError((current) => current?.field === "date" ? null : current);
+                  }}
                   required
                 />
+                <small id="i13-date-help">Belgenin üzerinde yazan düzenlenme / veriliş tarihini seçin. Bugün ve önceki 30 gün (İstanbul saati) kabul edilir.</small>
+                {fieldError?.field === "date" && <small id="i13-date-error" role="alert" className="nm-feedback nm-feedback--error">{fieldError.text}</small>}
               </label>
             </div>
 
@@ -2850,30 +2894,33 @@ export default function StudentProfilePage() {
 
               <input
                 name="notmarket-student-document"
+                aria-describedby={fieldError?.field === "file" ? "i13-file-help i13-file-error" : "i13-file-help"}
+                aria-invalid={fieldError?.field === "file"}
                 type="file"
                 accept="application/pdf,.pdf"
-                onChange={(event) =>
-                  setDocument(
-                    event.target.files?.[0] ??
-                      null
-                  )
-                }
+                onChange={(event) => {
+                  setDocument(event.target.files?.[0] ?? null);
+                  setFieldError((current) => current?.field === "file" ? null : current);
+                }}
                 required
               />
-
-              <small>
-                Yalnızca PDF • Maksimum
-                10 MB • Son 30 gün içinde
-                alınmış belge
-              </small>
+              <small id="i13-file-help">Geçerli, şifresiz PDF seçin. En fazla 10 MB. Dosya seçimi gönderimi başlatmaz.</small>
+              {fieldError?.field === "file" && <small id="i13-file-error" role="alert" className="nm-feedback nm-feedback--error">{fieldError.text}</small>}
             </label>
+            </fieldset>
+            {fieldError && fieldError.field !== "date" && fieldError.field !== "file" && (
+              <p id="i13-academic-error" role="alert" className="nm-feedback nm-feedback--error">{fieldError.text}</p>
+            )}
+            {submissionError && <p id="i13-submission-error" role="alert" className="nm-feedback nm-feedback--error">{submissionError}</p>}
+            {submitting && <p role="status" aria-live="polite">{pendingAttempt ? "Başvuru durumu kontrol ediliyor…" : "Gönderiliyor…"}</p>}
 
             <div className="student-form-actions">
               <button
                 type="button"
                 className="secondary-button nm-action nm-action--amber"
-                disabled={submitting}
+                disabled={formLocked}
                 onClick={() => {
+                  if (submissionLock.current || pendingAttempt) return;
                   resetForm();
                   setShowForm(false);
                   setMessage("");
@@ -2882,15 +2929,15 @@ export default function StudentProfilePage() {
                 Vazgeç
               </button>
 
-              <button
-                type="submit"
-                className="primary-button nm-action nm-action--green"
-                disabled={submitting}
-              >
-                {submitting
-                  ? "Gönderiliyor..."
-                  : "İncelemeye gönder"}
-              </button>
+              {pendingAttempt ? (
+                <button type="button" className="primary-button nm-action nm-action--green" disabled={submitting} onClick={() => void checkSubmissionStatus()}>
+                  {submitting ? "Durum kontrol ediliyor…" : "Durumu tekrar kontrol et"}
+                </button>
+              ) : (
+                <button type="submit" className="primary-button nm-action nm-action--green" disabled={submitting}>
+                  {submitting ? "Gönderiliyor…" : "İncelemeye gönder"}
+                </button>
+              )}
             </div>
           </form>
         )}
@@ -3006,6 +3053,9 @@ function VerificationCard({
           />
         </div>
 
+        {item.status === "Pending" && <p className="student-verification-next-step">Başvurunuz incelemede. Yeniden belge göndermeniz gerekmiyor.</p>}
+        {item.status === "Approved" && <p className="student-verification-next-step">Doğrulama onaylandı. Geçerlilik durumunuz aşağıda gösterilir.</p>}
+        {item.status === "Rejected" && <p className="student-verification-next-step">Başvuru reddedildi. Varsa ret gerekçesini inceleyin; itiraz edebilir veya yeni belge için kaydı kaldırabilirsiniz.</p>}
         <div className="student-verification-meta">
           <span>
             Belge tarihi:{" "}
@@ -3155,41 +3205,18 @@ function formatDate(
 }
 
 function getTodayInputValue(): string {
-  return formatDateForInput(
-    new Date()
-  );
+  // Match VerificationClock.GetIstanbulDate; do not use the device's local day.
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find((value) => value.type === type)?.value;
+  return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
 function getMinimumDocumentDateInputValue(): string {
-  const minimumDate =
-    new Date();
-
-  minimumDate.setDate(
-    minimumDate.getDate() - 30
-  );
-
-  return formatDateForInput(
-    minimumDate
-  );
-}
-
-function formatDateForInput(
-  date: Date
-): string {
-  const year =
-    date.getFullYear();
-
-  const month =
-    String(
-      date.getMonth() + 1
-    ).padStart(2, "0");
-
-  const day =
-    String(
-      date.getDate()
-    ).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
+  const minimum = new Date(`${getTodayInputValue()}T00:00:00Z`);
+  minimum.setUTCDate(minimum.getUTCDate() - 30);
+  return minimum.toISOString().slice(0, 10);
 }
 
 /*
@@ -3252,11 +3279,8 @@ function getErrorMessage(
       error
     )
   ) {
-    return (
-      error.response?.data
-        ?.message ??
-      fallback
-    );
+    const message = error.response?.data?.message;
+    return typeof message === "string" && message.trim() ? message : fallback;
   }
 
   return fallback;
