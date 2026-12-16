@@ -169,44 +169,125 @@ test('E1: 503 during concurrent board refresh preserves file title and error; no
   } finally { releaseUpload(); releaseBoard(); }
 });
 
-test('G1 UI: pause and resume preserve the same deadline', async ({ page }) => {
-  await page.clock.setFixedTime(fixedTime);
-  let record = { ...created };
-  const actions = [];
-  await setup(page, {
-    detail: route => body(route, record),
-    mine: route => {
-      const paused = new URL(route.request().url()).searchParams.get('status') === 'Paused';
-      return body(route, (record.lifecycleStatus === 'Paused') === paused ? [record] : []);
-    },
-    lifecycle: route => {
-      const { status } = route.request().postDataJSON();
-      actions.push(status);
-      record = { ...record, lifecycleStatus: status };
-      return body(route, { lifecycleStatus: status });
-    },
-  });
-  await page.goto('/student/note-requests');
-  const time = page.locator(`time[datetime="${created.expiresAt}"]`);
-  await expect(time).toBeVisible();
-  const original = await time.innerText();
-  await page.getByRole('button', { name: 'Beklemeye Al', exact: true }).click();
-  await expect.poll(() => actions.length).toBe(1);
-  await page.goto('/student/note-requests/paused');
-  await expect(time).toHaveText(original);
-  await page.getByRole('button', { name: 'Yeniden Aktif Et', exact: true }).click();
-  await expect.poll(() => actions.length).toBe(2);
-  await page.goto('/student/note-requests');
-  await expect(time).toHaveText(original);
-  expect(actions).toEqual(['Paused','Active']);
-});
+test.describe('G1 lifecycle acceptance', () => {
+  test.use({ timezoneId: 'America/New_York' });
 
-test('G1 UI: null deadline must not display a misleading running-expiry hint', async ({ page }) => {
-  await page.clock.setFixedTime(fixedTime);
-  await setup(page, { mine: route => body(route, [{ ...created, expiresAt: null }]) });
-  await page.goto('/student/note-requests');
-  await expect(page.getByRole('button', { name: 'Beklemeye Al', exact: true })).toBeVisible();
-  await expect(page.getByText('Son gün:', { exact: false })).toHaveCount(0);
-  // Source currently renders this unconditionally: a failing audit is evidence, not a G2/E2/N2 regression.
-  await expect(page.locator('.notmark-pause-expiry-hint')).toHaveCount(0, { timeout: 3000 });
+  for (const dated of [true, false]) {
+    test(`G1 UI: ${dated ? 'dated' : 'undated'} request lifecycle preserves deadline and correct warning`, async ({ page }) => {
+      await page.clock.setFixedTime(fixedTime);
+
+      const expiry = dated ? created.expiresAt : null;
+      let record = { ...created, expiresAt: expiry };
+      const actions = [];
+
+      await setup(page, {
+        detail: route => body(route, record),
+        mine: route => {
+          const paused = new URL(route.request().url())
+            .searchParams.get('status') === 'Paused';
+
+          return body(route,
+            (record.lifecycleStatus === 'Paused') === paused
+              ? [record] : []);
+        },
+        lifecycle: route => {
+          const payload = route.request().postDataJSON();
+
+          actions.push(payload.status);
+
+          record = {
+            ...record,
+            lifecycleStatus: payload.status
+          };
+
+          return body(route, {
+            lifecycleStatus: payload.status
+          });
+        },
+      });
+
+      expect(await page.evaluate(() =>
+        Intl.DateTimeFormat().resolvedOptions().timeZone
+      )).toBe('America/New_York');
+
+      const hint = page.locator('.notmark-pause-expiry-hint');
+      const deadlineLabel = page.getByText('Son gün:', {
+        exact: false
+      });
+
+      let original = '';
+
+      async function verifyState(active) {
+        const button = page.getByRole('button', {
+          name: active ? 'Beklemeye Al' : 'Yeniden Aktif Et',
+          exact: true
+        });
+
+        await expect(button).toBeVisible();
+
+        if (dated) {
+          const time = page.locator(`time[datetime="${expiry}"]`);
+
+          await expect(time).toBeVisible();
+          await expect(deadlineLabel).toBeVisible();
+
+          const expected = await page.evaluate(value => {
+            return new Intl.DateTimeFormat('tr-TR', {
+              timeZone: 'Europe/Istanbul',
+              hour: '2-digit',
+              minute: '2-digit',
+              hourCycle: 'h23'
+            }).format(new Date(value));
+          }, expiry);
+
+          await expect(time).toContainText(expected);
+          await expect(time).toContainText('TSİ');
+
+          if (!original) original = await time.innerText();
+
+          await expect(time).toHaveText(original);
+
+          if (active) {
+            await expect(hint).toBeVisible();
+            await expect(hint).toHaveText(
+              'Beklemede de yayın süresi işlemeye devam eder.'
+            );
+          } else {
+            await expect(hint).toHaveCount(0);
+          }
+        } else {
+          await expect(deadlineLabel).toHaveCount(0);
+          await expect(hint).toHaveCount(0);
+        }
+
+        expect(record.expiresAt).toBe(expiry);
+        expect(record.lifecycleStatus).toBe(
+          active ? 'Active' : 'Paused'
+        );
+      }
+
+      await page.goto('/student/note-requests');
+      await verifyState(true);
+
+      await page.getByRole('button', {
+        name: 'Beklemeye Al', exact: true
+      }).click();
+
+      await expect.poll(() => actions.length).toBe(1);
+
+      await page.goto('/student/note-requests/paused');
+      await verifyState(false);
+
+      await page.getByRole('button', {
+        name: 'Yeniden Aktif Et', exact: true
+      }).click();
+
+      await expect.poll(() => actions.length).toBe(2);
+
+      await page.goto('/student/note-requests');
+      await verifyState(true);
+
+      expect(actions).toEqual(['Paused', 'Active']);
+    });
+  }
 });
