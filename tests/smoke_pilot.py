@@ -1486,9 +1486,6 @@ def run():
             print('PASS: 20/80 revenue unchanged, deadlines hide requests and close once, orders survive')
             print('PASS: PDF generation and buyer-only unpaid cancellation; reorder succeeds')
             print('PASS: clean startup, catalog, student verification, valid/truncated PDF, access, interrupted review recovery')
-            if os.environ.get('NOTMARK_QA_REAL_BROWSER') == '1':
-                from pdf_upload_browser import run_pdf_browser
-                run_pdf_browser(base, api, pdf, wait_for, sql, seller, buyer, verification, admin)
 
             # SV03_ACCOUNT_PARTITION_HTTP: all fixtures are synthetic and local.
             # Keep this after the existing smoke assertions to avoid changing their counts.
@@ -1819,6 +1816,11 @@ def run():
             if os.environ.get('NOTMARK_QA_ACCEPTANCE_D3_G1') == '1':
                 from acceptance_d3_g1 import verify_d3_g1
                 verify_d3_g1(api, sql, request_path, buyer, seller, verification, canonical_program, real_seller_id)
+
+            if os.environ.get('NOTMARK_QA_REAL_BROWSER') == '1':
+                from pdf_upload_browser import run_pdf_browser
+                run_pdf_browser(base, api, pdf, wait_for, sql, seller, buyer, verification, admin,
+                    app/'App_Data'/'notes'/'original')
 
         finally:
             for proc in workers:
