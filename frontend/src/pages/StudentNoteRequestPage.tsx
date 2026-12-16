@@ -532,40 +532,45 @@ export default function StudentNoteRequestPage() {
                   Üniversite / bölüm
                 </span>
 
-                <select
-                  value={
-                    verificationId
-                  }
-                  onChange={(
-                    event
-                  ) =>
-                    setVerificationId(
-                      event.target
-                        .value
-                    )
-                  }
-                >
-                  {approvedVerifications.map(
-                    (item) => (
-                      <option
-                        key={
-                          item.id
-                        }
-                        value={
-                          item.id
-                        }
-                      >
-                        {
-                          item.universityName
-                        }{" "}
-                        ·{" "}
-                        {
-                          item.departmentName
-                        }
-                      </option>
-                    )
-                  )}
-                </select>
+                <span className="request-academic-select">
+                  <span aria-hidden="true">
+                    {selectedVerification?.universityName} · {selectedVerification?.departmentName}
+                  </span>
+                  <select
+                    value={
+                      verificationId
+                    }
+                    onChange={(
+                      event
+                    ) =>
+                      setVerificationId(
+                        event.target
+                          .value
+                      )
+                    }
+                  >
+                    {approvedVerifications.map(
+                      (item) => (
+                        <option
+                          key={
+                            item.id
+                          }
+                          value={
+                            item.id
+                          }
+                        >
+                          {
+                            item.universityName
+                          }{" "}
+                          ·{" "}
+                          {
+                            item.departmentName
+                          }
+                        </option>
+                      )
+                    )}
+                  </select>
+                </span>
               </label>
 
               {selectedVerification && (
