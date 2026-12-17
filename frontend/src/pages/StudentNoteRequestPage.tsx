@@ -37,7 +37,7 @@ type ApiErrorResponse = {
   message?: string;
 };
 
-const QUESTION_QUOTE_DELAY_MS = 350;
+const QUESTION_QUOTE_DELAY_MS = 275;
 
 type PriceQuote = { min: number; max: number; multiplier: number; durationDays: number };
 const priceNumber = new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -209,9 +209,23 @@ export default function StudentNoteRequestPage() {
   const priceRange = quote?.key === quoteKey ? quote.data : undefined;
   const quoteFailed = quote?.key === quoteKey && !quote.data;
 
+  const previousQuoteKey = useRef<typeof quoteKey | null>(null);
+
   useEffect(() => {
+    const previous = previousQuoteKey.current;
+    previousQuoteKey.current = quoteKey;
+
     const controller = new AbortController();
     const { contentType, questionCount, priority } = quoteKey;
+
+    // Debounce only changes to the selected question count.
+    const shouldDebounce =
+      previous !== null &&
+      contentType === "StudyQuestions" &&
+      previous.contentType === contentType &&
+      previous.questionCount !== questionCount &&
+      previous.priority === priority &&
+      previous.retry === quoteKey.retry;
     const loadQuote = async () => {
       try {
         const { data } = await studentApi.get<PriceQuote>("/student/note-requests/quote", {
@@ -223,9 +237,9 @@ export default function StudentNoteRequestPage() {
         if (!controller.signal.aborted) setQuote({ key: quoteKey });
       }
     };
-    const timer = questionCount === undefined
-      ? undefined
-      : window.setTimeout(loadQuote, QUESTION_QUOTE_DELAY_MS);
+    const timer = shouldDebounce
+      ? window.setTimeout(loadQuote, QUESTION_QUOTE_DELAY_MS)
+      : undefined;
     if (timer === undefined) void loadQuote();
     return () => {
       window.clearTimeout(timer);

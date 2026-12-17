@@ -121,36 +121,161 @@ test('P3: gönderim penceresi sadece seçili talebin dolu ek isteğini gösterir
 });
 
 test('C2: hızlı klavye seçiminde yalnızca 25 için fiyat istenir', async ({ page }) => {
-  const counts = [];
   const clock = new Date('2026-12-08T10:00:00Z');
   await page.clock.install({ time: clock });
-  page.on('request', request => {
-    const url = new URL(request.url());
-    if (url.pathname.endsWith('/quote') && url.searchParams.has('questionCount')) {
-      counts.push(url.searchParams.get('questionCount'));
-    }
-  });
+
   await page.goto('/student/note-requests/new');
+
   const publish = page.locator('.note-request-submit');
   await expect(publish).toBeEnabled();
+
   await page.clock.pauseAt(new Date(clock.getTime() + 60000));
+
+  // Observe invocation synchronously, before network scheduling.
+  await page.evaluate(async () => {
+    const { default: api } = await import('/src/api/studentClient.ts');
+    const get = api.get.bind(api);
+    window.quoteCalls = [];
+
+    api.get = (url, config) => {
+      if (url.endsWith('/quote')) {
+        window.quoteCalls.push({
+          ...config.params,
+          at: Date.now(),
+        });
+      }
+      return get(url, config);
+    };
+  });
+
+  const calls = () => page.evaluate(() => window.quoteCalls);
+
   const study = page.locator('.note-content-option').filter({ hasText: 'çalışma soruları' });
   await study.focus();
   await page.keyboard.press('Enter');
+
+  // Initial StudyQuestions quote must start without advancing time.
+  await expect.poll(async () => (await calls()).length).toBe(1);
+  expect((await calls())[0].questionCount).toBe(10);
+  await expect(publish).toBeEnabled();
+
+  await page.evaluate(() => { window.quoteCalls = []; });
+
   for (const [n, key] of [[10, 'Space'], [20, 'Enter'], [25, 'Space']]) {
     const choice = page.getByRole('button', { name: String(n), exact: true });
     await choice.focus();
     await page.keyboard.press(key);
     await expect(choice).toHaveClass(/question-count-button--selected/);
-    await expect(publish).toBeDisabled();
-    await page.clock.runFor(100);
+
+    if (n !== 10) await expect(publish).toBeDisabled();
+    if (n === 20) await page.clock.runFor(100);
   }
-  expect(counts).toEqual([]);
+
+  const selectedAt = await page.evaluate(() => Date.now());
+
+  expect(await calls()).toEqual([]);
+
+  await page.clock.runFor(249);
+  expect(await calls()).toEqual([]);
+  await expect(publish).toBeDisabled();
+
+  await page.clock.runFor(51);
+
+  await expect.poll(async () => (await calls()).length).toBe(1);
+
+  const result = (await calls())[0];
+  expect(result.questionCount).toBe(25);
+  expect(result.at - selectedAt).toBeGreaterThanOrEqual(250);
+  expect(result.at - selectedAt).toBeLessThanOrEqual(300);
+
   await page.clock.runFor(500);
+  expect(await calls()).toHaveLength(1);
+
   await page.clock.resume();
   await expect(publish).toBeEnabled();
   await expect(page.locator('.request-price-summary__details')).toContainText('25 soru');
-  expect(counts).toEqual(['25']);
+  await expect(page.getByRole('button', { name: '2', exact: true })).toHaveCount(0);
+});
+
+test('C2: ilk fiyat, öncelik değişimi ve manuel tekrar gecikmesizdir', async ({ page }) => {
+  const calls = [];
+  const clock = new Date('2026-12-08T10:00:00Z');
+  let failNext = false;
+
+  await page.clock.install({ time: clock });
+  await page.clock.pauseAt(new Date(clock.getTime() + 1000));
+
+  await page.route(url => url.pathname.endsWith('/quote'), route => {
+    const params = new URL(route.request().url()).searchParams;
+    calls.push({
+      count: params.get('questionCount'),
+      priority: params.get('priority'),
+    });
+
+    if (failNext) {
+      failNext = false;
+      return route.fulfill({ status: 503, json: { message: 'Test' } });
+    }
+
+    return route.fulfill({
+      json: { min: 120, max: 160, multiplier: 1, durationDays: 14 },
+    });
+  });
+
+  await page.goto('/student/note-requests/new');
+
+  const publish = page.locator('.note-request-submit');
+  const initialTime = await page.evaluate(() => Date.now());
+
+  await expect.poll(() => calls.length).toBe(1);
+  expect(calls[0].count).toBeNull();
+  await expect(publish).toBeEnabled();
+  expect(await page.evaluate(() => Date.now())).toBe(initialTime);
+
+  const study = page.locator('.note-content-option').filter({ hasText: 'çalışma soruları' });
+  await study.focus();
+  await page.keyboard.press('Enter');
+
+  await expect.poll(() => calls.length).toBe(2);
+  expect(calls[1].count).toBe('10');
+  await expect(publish).toBeEnabled();
+
+  const choice = page.getByRole('button', { name: '25', exact: true });
+  await choice.focus();
+  await page.keyboard.press('Enter');
+
+  await expect(publish).toBeDisabled();
+  expect(calls).toHaveLength(2);
+
+  failNext = true;
+
+  const priority = page.locator('input[name="request-priority"][value="Priority"]');
+  await priority.focus();
+  await page.keyboard.press('Space');
+
+  const retry = page.getByRole('button', { name: 'Fiyatı tekrar hesapla' });
+
+  await expect.poll(() => calls.length).toBe(3);
+  expect(calls[2]).toEqual({ count: '25', priority: 'Priority' });
+  await expect(retry).toBeVisible();
+  await expect(publish).toBeDisabled();
+
+  expect(await page.evaluate(() => Date.now())).toBe(initialTime);
+
+  await retry.focus();
+  await page.keyboard.press('Enter');
+
+  await expect.poll(() => calls.length).toBe(4);
+  expect(calls[3]).toEqual({ count: '25', priority: 'Priority' });
+  await expect(publish).toBeEnabled();
+
+  expect(await page.evaluate(() => Date.now())).toBe(initialTime);
+
+  // The cancelled debounce must not generate another request.
+  await page.clock.runFor(600);
+  expect(calls).toHaveLength(4);
+
+  await page.clock.resume();
 });
 
 test('C2: fiyat hatası formu korur ve aynı seçimle yeniden hesaplanır', async ({ page }) => {
