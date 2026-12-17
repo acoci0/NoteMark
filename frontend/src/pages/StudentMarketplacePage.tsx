@@ -30,6 +30,7 @@ import { formatRequestDeadline } from "../utils/formatRequestDeadline";
 import { useStudentAuth } from "../auth/StudentAuthContext";
 import { REQUEST_PRIORITY_OPTIONS, NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
 
+import StudentEmptyAction from "../components/StudentEmptyAction";
 import "./StudentMarketplaceBoard.css";
 
 import type {
@@ -746,14 +747,9 @@ export default function StudentMarketplacePage() {
             görünecek.
           </p>
           {priorityFilter !== "All" && (
-            <button
-              type="button"
-              className="primary-button nm-action nm-action--accent"
-              onClick={() => setPriorityFilter("All")}
-            >
-              <RotateCcw size={17} aria-hidden="true" />
+            <StudentEmptyAction onClick={() => setPriorityFilter("All")}>
               Filtreleri temizle
-            </button>
+            </StudentEmptyAction>
           )}
         </section>
       ) : displayedRequests.length === 0 ? (

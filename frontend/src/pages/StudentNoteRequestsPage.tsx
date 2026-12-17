@@ -30,6 +30,7 @@ import {
 import studentApi from "../api/studentClient";
 import { formatRequestDeadline } from "../utils/formatRequestDeadline";
 import { NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
+import StudentEmptyAction from "../components/StudentEmptyAction";
 import StudentRequestProgressPanel from "../components/StudentRequestProgress";
 import { playStudentVerificationGenie } from "../utils/studentVerificationGenie";
 import { playStudentRequestLifecycleMotion } from "../utils/studentRequestLifecycleMotion";
@@ -561,13 +562,9 @@ export default function StudentNoteRequestsPage({
           </p>
 
           {view === "paused" ? (
-            <Link
-              className="primary-button nm-action nm-action--accent"
-              to="/student/note-requests"
-            >
-              <BookOpen size={17} />
+            <StudentEmptyAction to="/student/note-requests">
               Taleplerime Git
-            </Link>
+            </StudentEmptyAction>
           ) : (
             <Link
               className="primary-button nm-action nm-action--accent"

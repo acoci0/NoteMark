@@ -5,58 +5,68 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: .5rem 1rem;
-  padding: .65rem .85rem;
+  gap: .45rem .9rem;
+  padding: .42rem .75rem;
   border: 1px solid var(--student-border);
-  border-radius: .85rem;
+  border-radius: .9rem;
   color: var(--student-text);
   background: var(--student-surface);
 }
 .marketplace-board-toolbar__label {
   display: inline-flex;
   align-items: center;
-  gap: .4rem;
-  font-size: .84rem;
-  font-weight: 750;
+  gap: .35rem;
+  font-size: .78rem;
+  font-weight: 650;
   color: var(--student-muted);
+}
+.marketplace-board-toolbar__label svg {
+  width: .875rem;
+  height: .875rem;
 }
 .marketplace-board-toolbar .request-priority-filter {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  flex: 0 1 25rem;
+  flex: 0 1 22rem;
   min-inline-size: 0;
   margin: 0;
-  gap: .25rem;
-  padding: .25rem;
+  gap: .125rem;
+  padding: .1875rem;
   border: 1px solid var(--student-border);
-  border-radius: .85rem;
-  background: rgba(var(--student-accent-rgb), .055);
+  border-radius: .7rem;
+  background: rgba(var(--student-accent-rgb), .045);
 }
 .marketplace-board-toolbar .request-priority-filter button {
-  min-block-size: 2.75rem;
+  min-block-size: 44px;
   min-inline-size: 0;
-  padding: .36rem .42rem;
-  border-radius: .62rem;
-  border-color: transparent;
+  padding: .32rem .38rem;
+  border: 1px solid transparent;
+  border-radius: .52rem;
   background: transparent;
-  color: var(--student-text);
-  font-size: .85rem;
+  color: var(--student-muted);
+  font-size: .8rem;
   font-weight: 650;
   overflow-wrap: anywhere;
 }
-.marketplace-board-toolbar .request-priority-filter button:hover {
-  background: rgba(var(--student-accent-rgb), .10);
+@media (hover: hover) {
+  .marketplace-board-toolbar .request-priority-filter button:hover {
+    background: rgba(var(--student-accent-rgb), .08);
+    color: var(--student-text);
+  }
 }
 .marketplace-board-toolbar .request-priority-filter button[aria-pressed="true"] {
-  background: rgba(var(--student-accent-rgb), .17);
-  border-color: var(--student-accent);
+  background: rgba(var(--student-accent-rgb), .14);
+  border-color: rgba(var(--student-accent-rgb), .42);
   color: var(--student-text);
   font-weight: 750;
 }
+.marketplace-board-toolbar .request-priority-filter button:focus-visible {
+  outline: 2px solid var(--student-accent);
+  outline-offset: 1px;
+}
 .marketplace-board-toolbar__count {
-  font-size: .8rem;
+  font-size: .76rem;
   color: var(--student-muted);
-  white-space: nowrap;
   margin-inline-start: auto;
 }
 .marketplace-listing__header {
