@@ -1792,6 +1792,67 @@ def run():
 
                 assert api(preview_path,token=buyer)==preview
 
+                # Verify invalid document structures and unavailable metadata.
+                for invalid_model in ("[]", "null", '{"sections":42}'):
+                    try:
+                        sql(
+                            """UPDATE "NotePdfGenerationArtifacts"
+                               SET "DocumentModelJson"='""" +
+                            invalid_model +
+                            """'
+                               WHERE "NoteSubmissionId"=:'id'::uuid""",
+                            id=note['id']
+                        )
+                        fallback=api(preview_path,token=buyer)
+                        assert fallback['topics']==[], fallback
+                        assert fallback['pageCount']==preview['pageCount']
+                        assert fallback['heading']==preview['heading']
+                        print(
+                            'PASS P73: invalid document structure hides topics'
+                        )
+                    finally:
+                        sql(
+                            """UPDATE "NotePdfGenerationArtifacts"
+                               SET "DocumentModelJson"='""" +
+                            artifact_json.replace("'", "''") +
+                            """'
+                               WHERE "NoteSubmissionId"=:'id'::uuid""",
+                            id=note['id']
+                        )
+                    assert api(preview_path,token=buyer)==preview
+
+                # Simulate an unavailable matching artifact without
+                # deleting persisted data.
+                try:
+                    sql(
+                        """UPDATE "NotePdfGenerationArtifacts"
+                           SET "RenderedAt"=(
+                               SELECT "PdfGeneratedAt" + interval '1 day'
+                               FROM "NoteSubmissions"
+                               WHERE "Id"=:'id'::uuid
+                           )
+                           WHERE "NoteSubmissionId"=:'id'::uuid""",
+                        id=note['id']
+                    )
+                    unavailable=api(preview_path,token=buyer)
+                    assert unavailable['topics']==[], unavailable
+                    assert unavailable['pageCount']==preview['pageCount']
+                    assert unavailable['heading']==preview['heading']
+                    print('PASS P73: newer artifact hides topics')
+                finally:
+                    sql(
+                        """UPDATE "NotePdfGenerationArtifacts"
+                           SET "RenderedAt"=(
+                               SELECT "PdfGeneratedAt"
+                               FROM "NoteSubmissions"
+                               WHERE "Id"=:'id'::uuid
+                           )
+                           WHERE "NoteSubmissionId"=:'id'::uuid""",
+                        id=note['id']
+                    )
+                assert api(preview_path,token=buyer)==preview
+
+
 
 
                 single_page_marker.touch()
