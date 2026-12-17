@@ -119,3 +119,160 @@ test('P3: gönderim penceresi sadece seçili talebin dolu ek isteğini gösterir
     await expect(modal).toBeHidden();
   }
 });
+
+test('C2: hızlı klavye seçiminde yalnızca 25 için fiyat istenir', async ({ page }) => {
+  const counts = [];
+  const clock = new Date('2026-12-08T10:00:00Z');
+  await page.clock.install({ time: clock });
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/quote') && url.searchParams.has('questionCount')) {
+      counts.push(url.searchParams.get('questionCount'));
+    }
+  });
+  await page.goto('/student/note-requests/new');
+  const publish = page.locator('.note-request-submit');
+  await expect(publish).toBeEnabled();
+  await page.clock.pauseAt(new Date(clock.getTime() + 60000));
+  const study = page.locator('.note-content-option').filter({ hasText: 'çalışma soruları' });
+  await study.focus();
+  await page.keyboard.press('Enter');
+  for (const [n, key] of [[10, 'Space'], [20, 'Enter'], [25, 'Space']]) {
+    const choice = page.getByRole('button', { name: String(n), exact: true });
+    await choice.focus();
+    await page.keyboard.press(key);
+    await expect(choice).toHaveClass(/question-count-button--selected/);
+    await expect(publish).toBeDisabled();
+    await page.clock.runFor(100);
+  }
+  expect(counts).toEqual([]);
+  await page.clock.runFor(500);
+  await page.clock.resume();
+  await expect(publish).toBeEnabled();
+  await expect(page.locator('.request-price-summary__details')).toContainText('25 soru');
+  expect(counts).toEqual(['25']);
+});
+
+test('C2: fiyat hatası formu korur ve aynı seçimle yeniden hesaplanır', async ({ page }) => {
+  const calls = [];
+  const posts = [];
+  await page.route(url => url.pathname.endsWith('/quote') && url.searchParams.has('questionCount'), route => {
+    calls.push(new URL(route.request().url()).searchParams.get('questionCount'));
+    return calls.length === 1
+      ? route.fulfill({ status: 503, json: { message: 'Test' } })
+      : route.fulfill({ json: { min: 120, max: 160, multiplier: 1, durationDays: 14 } });
+  });
+  page.on('request', req => {
+    if (req.method() === 'POST' && req.url().endsWith('/student/note-requests')) posts.push(req.postDataJSON());
+  });
+  await page.goto('/student/note-requests/new');
+  const course = page.getByPlaceholder('Örn. Analiz II');
+  const topic = page.getByPlaceholder('Örn. İntegral Teknikleri');
+  const notes = page.locator('.note-request-form textarea');
+  await course.fill('Analiz II');
+  await topic.fill('İntegral');
+  await notes.fill('Çözümleri de ekleyin.');
+  await page.locator('.note-content-option').filter({ hasText: 'çalışma soruları' }).click();
+  const retry = page.getByRole('button', { name: 'Fiyatı tekrar hesapla' });
+  const publish = page.locator('.note-request-submit');
+  await expect(retry).toBeVisible();
+  await expect(publish).toBeDisabled();
+  await page.locator('.note-request-form').evaluate(form => form.requestSubmit());
+  await expect(course).toHaveValue('Analiz II');
+  await expect(topic).toHaveValue('İntegral');
+  await expect(notes).toHaveValue('Çözümleri de ekleyin.');
+  await expect(page.locator('.question-count-button--selected')).toHaveText('10');
+  await retry.click();
+  await expect(page.locator('.note-request-price-card strong').first()).toHaveText('120,00–160,00 TL');
+  expect(calls).toEqual(['10', '10']);
+  expect(posts).toHaveLength(0);
+  await publish.click();
+  await expect(page.getByText('Talebiniz yayınlandı')).toBeVisible();
+  expect(posts).toHaveLength(1);
+  expect(posts[0]).toMatchObject({ courseName: 'Analiz II', topic: 'İntegral', questionCount: 10,
+    additionalNotes: 'Çözümleri de ekleyin.', contentType: 'StudyQuestions' });
+});
+
+test('B3: klavyeyle iptal, eski aralık varken ve yokken odağı geri getirir', async ({ page }) => {
+  await page.goto('/student/note-requests/new');
+  await page.getByLabel('Notu neye göre istiyorsunuz?').selectOption('date');
+  await page.getByLabel('Tarih seçimi').selectOption('range');
+  const picker = page.locator('.lesson-range');
+  const trigger = picker.locator('.lesson-range__trigger');
+  const cancel = picker.getByRole('button', { name: 'Değişikliği iptal et' });
+  for (const previous of [false, true]) {
+    if (previous) {
+      await trigger.click();
+      const days = picker.locator('.lesson-range__grid button');
+      await days.nth(2).click();
+      await days.nth(5).click();
+      await expect(trigger).not.toHaveText('Aralığı belirle');
+    }
+    const label = await trigger.textContent();
+    await trigger.press('Enter');
+    await expect(picker.locator('.lesson-range__grid button[tabindex="0"]')).toBeFocused();
+    await expect(cancel).toHaveCount(0);
+    await page.keyboard.press('Enter');
+    await expect(cancel).toBeVisible();
+    await cancel.focus();
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press(previous ? 'Space' : 'Enter');
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveText(label);
+    await expect(picker.getByRole('status')).toHaveText(previous ? 'Aralık değişmedi.' : 'Aralık seçilmedi.');
+  }
+});
+
+test('P3: 320 px ekranda ek istek iki satır, genişletme ve tek PDF gönderimi', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const text = 'Tüm soruların çözümünü ekleyin. '.repeat(12) + 'Son örnek.';
+  const uploads = [];
+  await page.route(url => url.pathname.endsWith('/note-requests/marketplace'), route =>
+    route.fulfill({ json: [{ ...sample, additionalNotes: text }] }));
+  await page.route(url => url.pathname.endsWith('/student/note-submissions'), route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    uploads.push(route.request().headers()['content-type']);
+    return route.fulfill({ status: 201, json: { id: '5', requestId: sample.id, status: 'Uploaded' } });
+  });
+  await page.goto('/student/marketplace');
+  await page.getByRole('button', { name: 'Not Gönder' }).click();
+  const modal = page.locator('.marketplace-upload-modal');
+  // Inspect FormData before serialization. WebKit may omit multipart bodies in route metadata.
+  await page.evaluate(async () => {
+    const { default: api } = await import('/src/api/studentClient.ts');
+    api.interceptors.request.use(config => {
+      if (config.url === '/student/note-submissions' && config.method === 'post') {
+        const file = config.data.get('Document');
+        window.sentPdf = { id: config.data.get('RequestId'), name: file.name, type: file.type, size: file.size };
+      }
+      return config;
+    });
+  });
+  const note = modal.locator('.marketplace-listing__note');
+  const more = modal.getByRole('button', { name: 'Tamamını göster' });
+  await expect(more).toBeVisible();
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  const height = await note.evaluate(el => {
+    const css = getComputedStyle(el);
+    return (el.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom)) / parseFloat(css.lineHeight);
+  });
+  expect(Math.abs(height - 2)).toBeLessThan(0.1);
+  await more.click();
+  await expect(note).toContainText(text);
+  await expect(modal.getByRole('button', { name: 'Daha az göster' })).toHaveAttribute('aria-expanded', 'true');
+  expect(await note.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+  expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(uploads).toHaveLength(0);
+  await modal.locator('input[type=text]').fill('Pilot notu');
+  await modal.locator('input[type=file]').setInputFiles({
+    name: 'not.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF'),
+  });
+  await modal.getByRole('button', { name: "PDF'yi Gönder" }).click();
+  await expect(modal).toBeHidden();
+  await expect(page.locator('.marketplace-card')).toContainText('Not gönderildi');
+  expect(uploads).toHaveLength(1);
+  expect(uploads[0]).toContain('multipart/form-data');
+  expect(await page.evaluate(() => window.sentPdf)).toEqual({
+    id: sample.id, name: 'not.pdf', type: 'application/pdf', size: Buffer.byteLength('%PDF-1.4\n%%EOF'),
+  });
+});

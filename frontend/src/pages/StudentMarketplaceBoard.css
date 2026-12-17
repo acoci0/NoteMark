@@ -108,3 +108,26 @@
 .marketplace-board-error h2 { font-size: 1rem; margin: 0 0 .25rem; }
 .marketplace-board-error p { margin: 0 0 .55rem; }
 .marketplace-upload-file-error { margin: .55rem 0; padding: .55rem .7rem; color: var(--student-text); border: 1px solid #db5555; background: rgba(219,85,85,.08); border-radius: .6rem; font-size: .85rem; }
+
+.upload-request-note {
+  min-width: 0;
+  flex-shrink: 0;
+}
+.upload-request-note .marketplace-listing__note { line-height: 1.5; }
+.upload-request-note .marketplace-listing__note[data-collapsed="true"] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.upload-request-note button {
+  background: transparent;
+  color: var(--student-accent-strong);
+  border: 0;
+  min-height: 2.25rem;
+  padding: .25rem .55rem;
+  font: inherit;
+  font-size: .85rem;
+  text-decoration: underline;
+  cursor: pointer;
+}

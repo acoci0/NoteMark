@@ -80,14 +80,9 @@ export default function LessonDateRangePicker({ value, onChange, error }: {
 
       popup.style.width = `${popupWidth}px`;
       popup.style.maxHeight = `${Math.max(0, height - 2 * edge)}px`;
-      const naturalHeight = popup.getBoundingClientRect().height;
-      const useAbove = naturalHeight > below && above > below;
-      const available = useAbove ? above : below;
-      const maxHeight = available < Math.min(200, naturalHeight)
-        ? Math.max(0, height - 2 * edge)
-        : available;
-      popup.style.maxHeight = `${maxHeight}px`;
+      // Shift the whole calendar into view before making its footer scroll.
       const actualHeight = popup.getBoundingClientRect().height;
+      const useAbove = actualHeight > below && above > below;
       const preferred = useAbove ? rect.top - gap - actualHeight : rect.bottom + gap;
       popup.style.top = `${Math.max(top + edge, Math.min(preferred, bottom - edge - actualHeight))}px`;
       popup.style.left = `${Math.max(left + edge, Math.min(rect.left, left + width - edge - popupWidth))}px`;
@@ -244,6 +239,7 @@ export default function LessonDateRangePicker({ value, onChange, error }: {
         <span role="status" aria-live="polite" aria-atomic="true">{first
           ? `Başlangıç: ${dayFormat.format(parse(first))}. Bitiş için daha sonraki bir günü seçin.`
           : "Aralık için iki gün seç."}</span>
+        {first && <button type="button" onClick={close}>Değişikliği iptal et</button>}
         {first && <button type="button" onClick={() => {
           setFirst("");
           focusDate(parse(first));

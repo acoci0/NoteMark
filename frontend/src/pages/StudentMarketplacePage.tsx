@@ -14,6 +14,7 @@ import {
 
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
@@ -67,6 +68,36 @@ function newAttemptKey() {
   bytes[8] = (bytes[8] & 63) | 128;
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function UploadRequestNote({ text }: { text: string }) {
+  const id = useId();
+  const note = useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflow, setOverflow] = useState(false);
+
+  useEffect(() => {
+    const node = note.current;
+    if (!node || expanded) return;
+    const measure = () => setOverflow(node.scrollHeight > node.clientHeight + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [expanded, text]);
+
+  return (
+    <div className="upload-request-note">
+      <p id={id} ref={note} className="marketplace-listing__note" data-collapsed={!expanded}>
+        <strong>Ek istek</strong>{" "}{text}
+      </p>
+      {(overflow || expanded) && (
+        <button type="button" aria-controls={id} aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Daha az göster" : "Tamamını göster"}
+        </button>
+      )}
+    </div>
+  );
 }
 
 export default function StudentMarketplacePage() {
@@ -840,9 +871,7 @@ export default function StudentMarketplacePage() {
             </div>
 
             {selectedRequest.additionalNotes?.trim() && (
-              <p className="marketplace-listing__note">
-                <strong>Ek istek</strong>{" "}{selectedRequest.additionalNotes.trim()}
-              </p>
+              <UploadRequestNote key={selectedRequest.id} text={selectedRequest.additionalNotes.trim()} />
             )}
 
             <label className="note-request-field">
