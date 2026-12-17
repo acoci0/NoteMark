@@ -6,6 +6,7 @@ using NotMarket.Api.Data;
 using NotMarket.Api.Domain;
 using NotMarket.Api.Services;
 using UglyToad.PdfPig;
+using System.Text.Json;
 using UglyToad.PdfPig.Writer;
 
 namespace NotMarket.Api.Controllers;
@@ -209,6 +210,126 @@ public sealed class StudentRequestProgressController(
             Response.Headers["X-Note-Page-Count"] = document.NumberOfPages.ToString(System.Globalization.CultureInfo.InvariantCulture);
             Response.Headers["X-Content-Type-Options"] = "nosniff";
             return File(bytes, "application/pdf");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            logger.LogWarning("Note preview unavailable for {NoteId} ({ExceptionType})", noteId, ex.GetType().Name);
+            return StatusCode(503, new { message = "Önizleme şu anda açılamıyor." });
+        }
+        finally
+        {
+            PreviewSlots.Release();
+        }
+    }
+
+    [HttpGet("{requestId:guid}/ready-notes/{noteId:guid}/preview-metadata")]
+    public async Task<IActionResult> PreviewMetadata(Guid requestId, Guid noteId, CancellationToken ct)
+    {
+        if (BuyerId is not { } buyer) return Unauthorized();
+        var now = eligibility.UtcNow;
+        var activeVerifications =
+            eligibility.ActiveCanonicalFor(buyer, now);
+
+        var note = await ReadyNotes
+            .Where(n => n.Id == noteId && n.RequestId == requestId &&
+                OwnedRequests(buyer).Any(r => r.Id == n.RequestId) &&
+                n.Request.UniversityId != null &&
+                n.Request.AcademicUnitId != null &&
+                n.Request.AcademicProgramId != null &&
+                activeVerifications.Any(v =>
+                    v.UniversityId == n.Request.UniversityId &&
+                    v.AcademicUnitId == n.Request.AcademicUnitId &&
+                    v.AcademicProgramId == n.Request.AcademicProgramId))
+            .Select(n => new
+            {
+                n.GeneratedPdfBlobPath,
+                n.PdfGeneratedAt,
+                n.PdfGenerationModelName,
+                n.PdfConversionPromptVersion,
+                n.PdfTemplateVersion,
+                n.Request.CourseName,
+                n.Request.Topic,
+                n.Request.LessonDateFrom,
+                n.Request.LessonDateTo,
+                ContentType = n.Request.ContentType.HasValue
+                    ? n.Request.ContentType.Value.ToString() : "Legacy"
+            }).SingleOrDefaultAsync(ct);
+        if (note?.GeneratedPdfBlobPath is not { } path) return NotFound();
+        if (!await PreviewSlots.WaitAsync(0, ct))
+            return StatusCode(429, new { message = "Önizleme şu anda yoğun. Biraz sonra tekrar deneyin." });
+        try
+        {
+            await using var source = await storage.OpenReadAsync(path, ct);
+            if (source is null) return NotFound();
+
+            // Storage may return a non-seekable stream. Limit before parsing.
+            using var buffer = new MemoryStream();
+            var chunk = new byte[64 * 1024];
+            while (true)
+            {
+                var read = await source.ReadAsync(chunk.AsMemory(), ct);
+                if (read == 0) break;
+                if (buffer.Length + read > MaxPdfBytes)
+                    return UnprocessableEntity(new { message = "Bu not için önizleme oluşturulamıyor." });
+                buffer.Write(chunk, 0, read);
+            }
+            buffer.Position = 0;
+            using var document = PdfDocument.Open(buffer, ParsingOptions.LenientParsingOff);
+            if (document.IsEncrypted || document.NumberOfPages < 2)
+                return UnprocessableEntity(new { message = "Tek sayfalık veya korumalı notlarda tam içeriği paylaşmamak için önizleme gösterilmez.", pageCount = document.NumberOfPages });
+
+            ct.ThrowIfCancellationRequested();
+            var modelJson = await db.NotePdfGenerationArtifacts
+                .AsNoTracking()
+                .Where(a => a.NoteSubmissionId == noteId &&
+                    a.RenderedAt <= note.PdfGeneratedAt &&
+                    a.UpdatedAt <= note.PdfGeneratedAt &&
+                    a.ModelName == note.PdfGenerationModelName &&
+                    a.PromptVersion == note.PdfConversionPromptVersion &&
+                    a.TemplateVersion == note.PdfTemplateVersion)
+                .Select(a => a.DocumentModelJson)
+                .SingleOrDefaultAsync(ct);
+
+            var topics = new List<string>();
+
+            if (!string.IsNullOrWhiteSpace(modelJson))
+            {
+                try
+                {
+                    var model = JsonSerializer.Deserialize<NoteDocumentModel>(
+                        modelJson, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+                    if (model?.Sections is not null)
+                    {
+                        topics = model.Sections
+                            .Select(section => section?.Heading?.Trim())
+                            .Where(heading => !string.IsNullOrWhiteSpace(heading) &&
+                                heading.Length <= 180 &&
+                                !heading.Any(char.IsControl))
+                            .Select(heading => heading!)
+                            .Distinct(StringComparer.Ordinal)
+                            .Take(100)
+                            .ToList();
+                    }
+                }
+                catch (JsonException)
+                {
+                    logger.LogWarning(
+                        "Preview metadata unavailable for {NoteId}", noteId);
+                }
+            }
+
+            Response.Headers["X-Content-Type-Options"] = "nosniff";
+
+            return Ok(new
+            {
+                Heading = NoteRequest.DescribeScope(
+                    note.Topic, note.LessonDateFrom, note.LessonDateTo),
+                note.CourseName,
+                note.ContentType,
+                PageCount = document.NumberOfPages,
+                Topics = topics
+            });
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {

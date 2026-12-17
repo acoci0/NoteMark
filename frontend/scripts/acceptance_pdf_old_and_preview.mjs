@@ -33,17 +33,39 @@ try {
     await expect(card).not.toContainText('Not gönderildi');
   } else if (QA_MODE === 'preview') {
     await page.goto(QA_URL + '/student/note-requests?talep=' + QA_OLD_ID);
-    const card = page.locator('article.request-preview-card').filter({ hasText: 'Önceki QA PDF' });
     const awaited = page.waitForResponse(response =>
-      response.url().endsWith(`/ready-notes/${QA_NOTE_ID}/preview`));
-    await card.getByRole('button', { name: 'Ücretsiz önizleme' }).click();
+      response.url().endsWith(`/ready-notes/${QA_NOTE_ID}/preview-metadata`));
+
+    await page.getByRole('button', {
+      name: 'Ücretsiz önizleme', exact: true
+    }).click();
+
     const response = await awaited;
+
     expect(response.status()).toBe(200);
-    expect(response.headers()['content-type']).toContain('application/pdf');
-    expect((await response.body()).subarray(0, 5).toString()).toBe('%PDF-');
+    expect(response.headers()['content-type']).toContain('application/json');
+
+    const metadata = await response.json();
+
+    expect(Object.keys(metadata).sort()).toEqual([
+      'contentType', 'courseName', 'heading', 'pageCount', 'topics'
+    ]);
+
+    expect(metadata.pageCount).toBeGreaterThan(1);
+    expect(Array.isArray(metadata.topics)).toBe(true);
+
     const dialog = page.getByRole('dialog');
-    await expect(dialog).toContainText('Burada yalnızca bir örnek sayfa gösterilir.');
-    await expect(dialog.locator('iframe')).toHaveAttribute('src', /^blob:/);
+
+    await expect(dialog).toContainText(metadata.heading);
+    await expect(dialog).toContainText(metadata.courseName);
+
+    for (const topic of metadata.topics) {
+      await expect(dialog).toContainText(topic);
+    }
+
+    await expect(dialog.locator('iframe')).toHaveCount(0);
+    await expect(dialog.locator('a[href^="blob:"]')).toHaveCount(0);
+
     await dialog.getByRole('button', { name: 'Önizlemeyi kapat' }).click();
     await expect(dialog).toHaveCount(0);
   } else {
