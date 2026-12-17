@@ -839,6 +839,12 @@ export default function StudentMarketplacePage() {
               </div>
             </div>
 
+            {selectedRequest.additionalNotes?.trim() && (
+              <p className="marketplace-listing__note">
+                <strong>Ek istek</strong>{" "}{selectedRequest.additionalNotes.trim()}
+              </p>
+            )}
+
             <label className="note-request-field">
               <span>
                 Not başlığı

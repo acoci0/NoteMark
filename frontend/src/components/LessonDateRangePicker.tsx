@@ -147,6 +147,7 @@ export default function LessonDateRangePicker({ value, onChange, error }: {
       setFirst(selected);
       focusDate(moveDays(date, 1));
     } else if (selected > first) {
+      setFirst("");
       onChange({ from: first, to: selected });
       close();
     }
@@ -208,6 +209,9 @@ export default function LessonDateRangePicker({ value, onChange, error }: {
       <span>{value ? display(value) : "Aralığı belirle"}</span>
       <ChevronDown className="lesson-range__chevron" aria-hidden="true" size={16} />
     </button>
+    {!open && first && (
+      <small role="status">{value ? "Aralık değişmedi." : "Aralık seçilmedi."}</small>
+    )}
     {error && <p id={`${id}-error`} className="lesson-range__error" role="alert">{error}</p>}
     {open && <section ref={calendar} popover="manual" className="lesson-range__calendar student-ready-fade"
       role="dialog" id={id} aria-label="Ders tarihi aralığı">
