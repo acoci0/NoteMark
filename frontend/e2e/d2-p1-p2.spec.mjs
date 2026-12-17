@@ -502,3 +502,56 @@ test('Pano filtreleri: 320 px temalı öncelik seçimi ve klavyeyle temizleme', 
     await expect(headings(page)).toHaveCount(3);
   }
 });
+
+for (const width of [320, 1100]) {
+  test(`Talep Panosu: ortak boş ekran butonu ve filtre çubuğu (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await setup(page, { board: route => body(route, []) });
+    const signature = locator => locator.evaluate(el => {
+      const css = getComputedStyle(el);
+      const bounds = el.getBoundingClientRect();
+      const icon = el.querySelector('svg').getBoundingClientRect();
+      return {
+        size: [bounds.width, bounds.height, icon.width, icon.height],
+        style: ['color', 'backgroundImage', 'backgroundColor', 'border', 'borderRadius',
+          'boxShadow', 'padding', 'fontSize', 'fontWeight', 'lineHeight', 'gap',
+          'transition', 'outlineColor', 'outlineWidth', 'outlineOffset'].map(key => css[key]),
+      };
+    });
+
+    await page.goto('/student/marketplace');
+    const bar = page.getByRole('group', { name: 'Talepleri önceliğe göre filtrele' });
+    const urgent = bar.getByRole('button', { name: 'Acil' });
+    await urgent.click();
+    await expect(urgent).toHaveAttribute('aria-pressed', 'true');
+    const reset = page.getByRole('button', { name: 'Filtreleri temizle' });
+    await expect(reset).toBeVisible();
+    await page.mouse.move(0, 0);
+    const resetDefault = await signature(reset);
+    await page.keyboard.press('Tab');
+    await reset.focus();
+    const resetFocus = await signature(reset);
+
+    expect(await bar.evaluate(el => {
+      const group = el.getBoundingClientRect();
+      return [...el.querySelectorAll('button')].every(button => {
+        const bounds = button.getBoundingClientRect();
+        return bounds.left >= group.left && bounds.right <= group.right;
+      }) && group.right <= window.innerWidth;
+    })).toBe(true);
+    await reset.click();
+    await expect(bar.getByRole('button', { name: 'Tümü' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(reset).toHaveCount(0);
+
+    await page.goto('/student/note-requests/paused');
+    const myRequests = page.getByRole('link', { name: 'Taleplerime Git' });
+    await expect(myRequests).toBeVisible();
+    await page.mouse.move(0, 0);
+    expect(await signature(myRequests)).toEqual(resetDefault);
+    await page.keyboard.press('Tab');
+    await myRequests.focus();
+    expect(await signature(myRequests)).toEqual(resetFocus);
+    await myRequests.click();
+    await expect(page).toHaveURL(/\/student\/note-requests$/);
+  });
+}
