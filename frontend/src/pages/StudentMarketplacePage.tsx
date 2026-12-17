@@ -166,6 +166,7 @@ export default function StudentMarketplacePage() {
   }, [student]);
 
   const [priorityFilter, setPriorityFilter] = useState<NoteRequestPriority | "All">("All");
+  const [boardSearch, setBoardSearch] = useState("");
   const [boardError, setBoardError] = useState("");
   const [boardRetry, setBoardRetry] = useState(0);
 
@@ -177,6 +178,7 @@ export default function StudentMarketplacePage() {
     setSubmitting(false);
     setPendingAttempt(null);
     setConfirmedRequests(new Map());
+    setBoardSearch("");
     setSelectedRequest(null);
     setTitle("");
     setPdfFile(null);
@@ -244,6 +246,19 @@ export default function StudentMarketplacePage() {
     ? { ...request, hasActiveSubmission: true } : request).filter((request) =>
     (priorityFilter === "All" || (request.priority ?? "Normal") === priorityFilter) &&
     (!request.expiresAt || Date.parse(request.expiresAt) > currentTime));
+
+  const normalizeBoardSearch = (value: string) =>
+    value.normalize("NFC").toLocaleLowerCase("tr-TR");
+
+  const searchQuery = normalizeBoardSearch(boardSearch.trim());
+
+  const displayedRequests = searchQuery
+    ? activeRequests.filter((request) =>
+        [request.courseName, request.topic ?? ""].some(
+          (value) => normalizeBoardSearch(value).includes(searchQuery)
+        )
+      )
+    : activeRequests;
 
   // NOTMARK_UNIFIED_NOTIFICATIONS_V17
   // 5 sn görünür + 1,4 sn kaybolma.
@@ -607,8 +622,34 @@ export default function StudentMarketplacePage() {
                 onClick={() => setPriorityFilter(option.value)}>{option.label}</button>)}
           </div>
           <span className="marketplace-board-toolbar__count" role="status">
-            {loading ? "Yükleniyor…" : boardError ? "Pano yüklenemedi" : `Gösterilen talep: ${activeRequests.length}`}
+            {loading ? "Yükleniyor…" : boardError ? "Pano yüklenemedi" : `Gösterilen talep: ${displayedRequests.length}`}
           </span>
+        </div>
+
+        <div className="marketplace-board-search">
+          <label className="note-request-field">
+            <span>Gösterilen taleplerde ara</span>
+            <input
+              type="search"
+              value={boardSearch}
+              onChange={(event) => setBoardSearch(event.target.value)}
+              placeholder="Ders veya konu adı"
+              autoComplete="off"
+              aria-describedby="marketplace-search-help"
+            />
+          </label>
+          <small id="marketplace-search-help">
+            Yalnızca panoda yüklenen taleplerde arama yapar.
+          </small>
+          {boardSearch && (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setBoardSearch("")}
+            >
+              Aramayı temizle
+            </button>
+          )}
         </div>
       </header>
 
@@ -675,9 +716,15 @@ export default function StudentMarketplacePage() {
             <button type="button" className="secondary-button" onClick={() => setPriorityFilter("All")}>Filtreleri temizle</button>
           )}
         </section>
+      ) : displayedRequests.length === 0 ? (
+        <section className="marketplace-empty" role="status">
+          <LayoutGrid size={30} aria-hidden="true" />
+          <h2>Gösterilen kartlarda eşleşme yok</h2>
+          <p>Başka bir ders veya konu adıyla aramayı deneyin.</p>
+        </section>
       ) : (
         <section className="marketplace-grid">
-          {activeRequests.map(
+          {displayedRequests.map(
             (request) => (
               <article
                 className={`marketplace-card${request.spotlightUntil && Date.parse(request.spotlightUntil) > currentTime
@@ -803,8 +850,8 @@ export default function StudentMarketplacePage() {
                 </strong>
               </div>
 
-              {selectedRequest
-                .questionCount && (
+              {selectedRequest.contentType === "StudyQuestions" &&
+                selectedRequest.questionCount != null && (
                 <div>
                   <span>
                     Soru sayısı
@@ -860,6 +907,18 @@ export default function StudentMarketplacePage() {
                 required
               />
             </label>
+
+            <aside
+              className="marketplace-upload-checklist"
+              aria-label="PDF yükleme öncesi kontrol"
+            >
+              <strong>PDF yüklemeden önce kontrol edin</strong>
+              <ul>
+                <li>Ders ve konu/tarih taleple eşleşiyor mu?</li>
+                <li>Sayfalar okunuyor mu?</li>
+                <li>İlgisiz kişisel bilgi var mı?</li>
+              </ul>
+            </aside>
 
             <label className="marketplace-file-field">
               <span>

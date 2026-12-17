@@ -892,8 +892,15 @@ export default function StudentNoteRequestPage() {
                     .value
                 )
               }
-              placeholder="Örn. Kısmi integrasyon ve belirli integral ağırlıklı olsun."
+              placeholder="Eklemek istediğiniz ayrıntılar"
+              aria-describedby="note-request-additional-example"
             />
+
+            <small id="note-request-additional-example">
+              {scope === "topic"
+                ? "Örn. Kısmi integrasyon ve bir çözümlü örnek"
+                : "Örn. Seçtiğim derslerde çözülen örnekler de dahil olsun"}
+            </small>
 
             <small className="note-request-character-count">
               {
