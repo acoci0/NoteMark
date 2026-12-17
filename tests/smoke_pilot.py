@@ -1080,7 +1080,7 @@ def run():
             detail=submit+'/'+note['id']
             assert api(detail,token=seller)['status']=='AiReview'
             api(detail,token=buyer,ok=(404,))
-            preview_path=ready_path+'/'+note['id']+'/preview'
+            preview_path=ready_path+'/'+note['id']+'/preview-metadata'
             assert progress()['stage']=='Reviewing' and updates()==['Uploaded']
             assert updates(seller)==[]
             api(preview_path,token=buyer,ok=(404,))
@@ -1667,16 +1667,194 @@ def run():
             print('PASS: fenced late arrival cannot create a record or replace the successful original')
             other=api(request_path,dict(verificationId=verification,classLevel=2,courseName='Analiz',
                 topic='Başka Konu',contentType='NoteOnly'),buyer)
-            api(request_path+'/'+other['id']+'/ready-notes/'+note['id']+'/preview',token=buyer,ok=(404,))
+            api(request_path+'/'+other['id']+'/ready-notes/'+note['id']+'/preview-metadata',token=buyer,ok=(404,))
             preview=api(preview_path,token=buyer)
-            assert preview!=result and preview.startswith(b'%PDF-')
-            assert len(re.findall(rb'/Type\s*/Page\b',preview))==1
+            assert isinstance(preview,dict)
+            assert set(preview)=={
+                'heading','courseName','contentType','pageCount','topics'
+            }, preview
+
+            assert preview['heading']==rq['topic']
+            assert preview['courseName']==rq['courseName']
+            assert isinstance(preview['pageCount'],int)
+            assert preview['pageCount']>=2
+            assert isinstance(preview['topics'],list)
+
+            assert all(
+                isinstance(t,str) and 0<len(t)<=180
+                for t in preview['topics']
+            )
+
+            assert len(preview['topics'])==len(set(preview['topics']))
+            assert 'compiler-output page' not in str(preview)
+
             if fixture_mode:
-                decoded=preview
-                for stream in re.findall(rb'stream\r?\n(.*?)\r?\nendstream',preview,re.S):
-                    if stream.startswith(b'x'): decoded+=zlib.decompress(stream)
-                assert b'compiler-output page 3' in decoded
-                assert b'compiler-output page 1' not in decoded and b'compiler-output page 2' not in decoded
+                assert preview['pageCount']==3, preview
+
+                print('PASS P73: actual page count and metadata-only response')
+
+                artifact_json=sql(
+                    """SELECT "DocumentModelJson"
+                       FROM "NotePdfGenerationArtifacts"
+                       WHERE "NoteSubmissionId"=:'id'::uuid""",
+                    id=note['id']
+                )
+
+                import json as preview_json
+
+                artifact=preview_json.loads(artifact_json)
+                sections=artifact.get(
+                    'sections',artifact.get('Sections',[])
+                )
+
+                expected_topics=[]
+
+                for section in sections:
+                    heading=section.get(
+                        'heading',section.get('Heading','')
+                    )
+                    heading=(heading or '').strip()
+
+                    if heading and len(heading)<=180 and heading not in expected_topics:
+                        expected_topics.append(heading)
+
+                assert expected_topics, 'Fixture must contain headings'
+
+                assert preview['topics']==expected_topics[:100], (
+                    preview['topics'],expected_topics
+                )
+
+                print('PASS P73: persisted headings match preview')
+
+                # An incompatible artifact must never expose stale topics.
+                try:
+                    sql(
+                        """UPDATE "NotePdfGenerationArtifacts"
+                           SET "TemplateVersion"='p73-incompatible-fixture'
+                           WHERE "NoteSubmissionId"=:'id'::uuid""",
+                        id=note['id']
+                    )
+
+                    incompatible=api(preview_path,token=buyer)
+                    assert incompatible['topics']==[], incompatible
+                    assert incompatible['pageCount']==preview['pageCount']
+                    assert incompatible['heading']==preview['heading']
+
+                    print('PASS P73: incompatible artifact hides topics')
+
+                finally:
+                    sql(
+                        """UPDATE "NotePdfGenerationArtifacts" a
+                           SET "TemplateVersion"=n."PdfTemplateVersion"
+                           FROM "NoteSubmissions" n
+                           WHERE a."NoteSubmissionId"=n."Id"
+                           AND n."Id"=:'id'::uuid""",
+                        id=note['id']
+                    )
+
+                assert api(preview_path,token=buyer)==preview
+
+                legacy_path=preview_path.replace(
+                    '/preview-metadata','/preview'
+                )
+
+                legacy_pdf=api(legacy_path,token=buyer)
+
+                assert legacy_pdf.startswith(b'%PDF-')
+
+                print('PASS P73: legacy PDF endpoint remains compatible')
+
+                try:
+                    sql(
+                        """UPDATE "NotePdfGenerationArtifacts"
+                           SET "DocumentModelJson"='{}'
+                           WHERE "NoteSubmissionId"=:'id'::uuid""",
+                        id=note['id']
+                    )
+
+                    incomplete=api(preview_path,token=buyer)
+
+                    assert incomplete['topics']==[], incomplete
+                    assert incomplete['pageCount']==preview['pageCount']
+                    assert incomplete['heading']==preview['heading']
+
+                    print('PASS P73: incomplete document model hides topics')
+
+                finally:
+                    sql(
+                        """UPDATE "NotePdfGenerationArtifacts"
+                           SET "DocumentModelJson"='""" +
+                        artifact_json.replace("'", "''") +
+                        """'
+                           WHERE "NoteSubmissionId"=:'id'::uuid""",
+                        id=note['id']
+                    )
+
+                assert api(preview_path,token=buyer)==preview
+
+                # Verify invalid document structures and unavailable metadata.
+                for invalid_model in ("[]", "null", '{"sections":42}'):
+                    try:
+                        sql(
+                            """UPDATE "NotePdfGenerationArtifacts"
+                               SET "DocumentModelJson"='""" +
+                            invalid_model +
+                            """'
+                               WHERE "NoteSubmissionId"=:'id'::uuid""",
+                            id=note['id']
+                        )
+                        fallback=api(preview_path,token=buyer)
+                        assert fallback['topics']==[], fallback
+                        assert fallback['pageCount']==preview['pageCount']
+                        assert fallback['heading']==preview['heading']
+                        print(
+                            'PASS P73: invalid document structure hides topics'
+                        )
+                    finally:
+                        sql(
+                            """UPDATE "NotePdfGenerationArtifacts"
+                               SET "DocumentModelJson"='""" +
+                            artifact_json.replace("'", "''") +
+                            """'
+                               WHERE "NoteSubmissionId"=:'id'::uuid""",
+                            id=note['id']
+                        )
+                    assert api(preview_path,token=buyer)==preview
+
+                # Simulate an unavailable matching artifact without
+                # deleting persisted data.
+                try:
+                    sql(
+                        """UPDATE "NotePdfGenerationArtifacts"
+                           SET "RenderedAt"=(
+                               SELECT "PdfGeneratedAt" + interval '1 day'
+                               FROM "NoteSubmissions"
+                               WHERE "Id"=:'id'::uuid
+                           )
+                           WHERE "NoteSubmissionId"=:'id'::uuid""",
+                        id=note['id']
+                    )
+                    unavailable=api(preview_path,token=buyer)
+                    assert unavailable['topics']==[], unavailable
+                    assert unavailable['pageCount']==preview['pageCount']
+                    assert unavailable['heading']==preview['heading']
+                    print('PASS P73: newer artifact hides topics')
+                finally:
+                    sql(
+                        """UPDATE "NotePdfGenerationArtifacts"
+                           SET "RenderedAt"=(
+                               SELECT "PdfGeneratedAt"
+                               FROM "NoteSubmissions"
+                               WHERE "Id"=:'id'::uuid
+                           )
+                           WHERE "NoteSubmissionId"=:'id'::uuid""",
+                        id=note['id']
+                    )
+                assert api(preview_path,token=buyer)==preview
+
+
+
+
                 single_page_marker.touch()
                 dated_note=api(submit,token=seller,form=dict(fields,RequestId=date_range['id']),ok=(202,),headers={'Idempotency-Key':str(uuid.uuid4())})
                 dated_detail=submit+'/'+dated_note['id']
@@ -1684,12 +1862,12 @@ def run():
                 api('/api/admin/notes/'+dated_note['id']+'/decision',
                     dict(approve=True,reviewNote='QA dated',salePrice=date_range['suggestedMinPrice']),admin)
                 wait_for(lambda: api(dated_detail,token=seller).get('generatedPdfAvailable'),'Single-page PDF missing')
-                dated_preview=request_path+'/'+date_range['id']+'/ready-notes/'+dated_note['id']+'/preview'
+                dated_preview=request_path+'/'+date_range['id']+'/ready-notes/'+dated_note['id']+'/preview-metadata'
                 assert api(dated_preview,token=buyer,ok=(422,))['pageCount']==1
                 dated_events=[e for e in api(request_path+'/progress/updates',token=buyer) if e['requestId']==date_range['id']]
                 assert [e['kind'] for e in dated_events]==['Ready','Uploaded']
                 assert all(e['topic']==date_range['topic'] for e in dated_events)
-            print('PASS: request stages, notification isolation, one-page preview and document access')
+            print('PASS: request stages, notification isolation, metadata-only preview and document access')
 
 
 
@@ -1889,7 +2067,7 @@ def run():
                 assert api(
                     preview_path,
                     token=buyer
-                ).startswith(b'%PDF-')
+                ) == preview
 
                 print(
                     'PASS SV03 HTTP 23: preview independent of display names'
@@ -1900,7 +2078,7 @@ def run():
                 token=buyer
             )
 
-            assert restored_preview.startswith(b'%PDF-')
+            assert restored_preview == preview
 
             print(
                 'PASS SV02 HTTP 11: valid preview access restored'
@@ -2142,9 +2320,12 @@ def run():
                 salePrice=test_request['suggestedMinPrice']),admin)
             wait_for(lambda: api(test_detail,token=test_seller).get('generatedPdfAvailable'),'Test note PDF missing')
             assert api(test_detail+'/generated-document',token=test_seller).startswith(b'%PDF-')
-            test_preview=request_path+'/'+test_request['id']+'/ready-notes/'+test_note['id']+'/preview'
-            assert api(test_preview,token=test_buyer).startswith(b'%PDF-')
-            assert api(preview_path,token=buyer).startswith(b'%PDF-')
+            test_preview=request_path+'/'+test_request['id']+'/ready-notes/'+test_note['id']+'/preview-metadata'
+            test_metadata=api(test_preview,token=test_buyer)
+            assert isinstance(test_metadata,dict)
+            assert test_metadata['pageCount']>=2
+            assert set(test_metadata)==set(preview)
+            assert api(preview_path,token=buyer)==preview
             test_order=api('/api/orders',dict(noteSubmissionId=test_note['id']),test_buyer)
             assert test_order['status']=='PendingPayment'
             partition_pass('same-partition PDF upload, approval, preview and order work')
