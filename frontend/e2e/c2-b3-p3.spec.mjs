@@ -401,3 +401,45 @@ test('P3: 320 px ekranda ek istek iki satır, genişletme ve tek PDF gönderimi'
     id: sample.id, name: 'not.pdf', type: 'application/pdf', size: Buffer.byteLength('%PDF-1.4\n%%EOF'),
   });
 });
+
+for (const seconds of [25, 45]) {
+  test('PDF upload waits for ' + seconds + 's without replay or early recovery', async ({ page }) => {
+    test.setTimeout(85_000);
+    let posts = 0;
+    let checks = 0;
+    await page.route(url => url.pathname.endsWith('/note-requests/marketplace'), route =>
+      route.fulfill({ json: [sample] }));
+    await page.route(url => url.pathname.includes('/student/note-submissions/attempts/'), route => {
+      checks++;
+      return route.fulfill({ json: { state: 'unknown' } });
+    });
+    await page.route(url => url.pathname.endsWith('/student/note-submissions'), async route => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      posts++;
+      await new Promise(resolve => setTimeout(resolve, seconds * 1000));
+      await route.fulfill({ status: 202, json: { id: '5', requestId: sample.id, status: 'Uploaded' } });
+    });
+    await page.goto('/student/marketplace');
+    await page.getByRole('button', { name: 'Not Gönder' }).click();
+    const modal = page.locator('.marketplace-upload-modal');
+    await page.evaluate(async () => {
+      const { default: api } = await import('/src/api/studentClient.ts');
+      api.interceptors.request.use(config => {
+        if (config.url === '/student/note-submissions') {
+          window.pdfTimeouts = [api.defaults.timeout, config.timeout];
+        }
+        return config;
+      });
+    });
+    await modal.locator('input[type=file]').setInputFiles({
+      name: 'test.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF'),
+    });
+    const start = Date.now();
+    await modal.getByRole('button', { name: "PDF'yi Gönder" }).click();
+    await expect(page.locator('.marketplace-card')).toContainText('Not gönderildi', { timeout: 65_000 });
+    expect(Date.now() - start).toBeGreaterThanOrEqual(seconds * 1000);
+    expect(await page.evaluate(() => window.pdfTimeouts)).toEqual([15_000, 60_000]);
+    expect(posts).toBe(1);
+    expect(checks).toBe(0);
+  });
+}
