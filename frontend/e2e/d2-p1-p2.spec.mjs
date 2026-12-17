@@ -463,3 +463,42 @@ test('P2-04: PDF gönderimi tek POST ile tamamlanır', async ({ page }) => {
   expect(posts[0].payload).toContain(records[0].id);
   expect(posts[0].payload).toContain('p2-test.pdf');
 });
+
+test('Pano filtreleri: 320 px temalı öncelik seçimi ve klavyeyle temizleme', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 780 });
+  await openBoard(page);
+
+  const group = page.getByRole('group', { name: 'Talepleri önceliğe göre filtrele' });
+  const all = group.getByRole('button', { name: 'Tümü', exact: true });
+  const priority = group.getByRole('button', { name: 'Öncelikli', exact: true });
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+
+  for (const theme of ['dark', 'light']) {
+    await page.locator('.student-app-shell').evaluate((element, value) => {
+      element.setAttribute('data-theme', value);
+    }, theme);
+    await expect(group).toHaveCSS('display', 'grid');
+    const groupBox = await group.boundingBox();
+    expect(groupBox.x).toBeGreaterThanOrEqual(0);
+    expect(groupBox.x + groupBox.width).toBeLessThanOrEqual(320);
+    for (const option of await group.getByRole('button').all()) {
+      const box = await option.boundingBox();
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x + box.width).toBeLessThanOrEqual(groupBox.x + groupBox.width);
+    }
+    await searchField(page).fill('Analiz');
+    await expect(page.getByRole('button', { name: 'Aramayı temizle' })).toHaveClass(/nm-action--accent/);
+    await priority.focus();
+    await priority.press('Enter');
+    await expect(priority).toHaveAttribute('aria-pressed', 'true');
+    const reset = page.getByRole('button', { name: 'Filtreleri temizle' });
+    await expect(reset).toHaveClass(/nm-action--accent/);
+    await reset.focus();
+    await reset.press('Enter');
+    await expect(all).toHaveAttribute('aria-pressed', 'true');
+    await expect(searchField(page)).toHaveValue('Analiz');
+    await expect(headings(page)).toHaveText(['Analiz II']);
+    await page.getByRole('button', { name: 'Aramayı temizle' }).click();
+    await expect(headings(page)).toHaveCount(3);
+  }
+});

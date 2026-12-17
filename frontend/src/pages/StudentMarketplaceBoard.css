@@ -21,24 +21,37 @@
   color: var(--student-muted);
 }
 .marketplace-board-toolbar .request-priority-filter {
-  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: 0 1 25rem;
+  min-inline-size: 0;
   margin: 0;
   gap: .25rem;
+  padding: .25rem;
+  border: 1px solid var(--student-border);
+  border-radius: .85rem;
+  background: rgba(var(--student-accent-rgb), .055);
 }
 .marketplace-board-toolbar .request-priority-filter button {
-  border-radius: .55rem;
+  min-block-size: 2.75rem;
+  min-inline-size: 0;
+  padding: .36rem .42rem;
+  border-radius: .62rem;
   border-color: transparent;
   background: transparent;
+  color: var(--student-text);
   font-size: .85rem;
-  padding: .36rem .62rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
 }
 .marketplace-board-toolbar .request-priority-filter button:hover {
-  background: rgba(var(--student-accent-rgb), .09);
+  background: rgba(var(--student-accent-rgb), .10);
 }
 .marketplace-board-toolbar .request-priority-filter button[aria-pressed="true"] {
-  background: rgba(var(--student-accent-rgb), .16);
-  border-color: rgba(var(--student-accent-rgb), .44);
+  background: rgba(var(--student-accent-rgb), .17);
+  border-color: var(--student-accent);
   color: var(--student-text);
+  font-weight: 750;
 }
 .marketplace-board-toolbar__count {
   font-size: .8rem;
@@ -98,7 +111,7 @@
 .marketplace-listing__submitted { display: inline-flex; align-items: center; gap: .35rem; color: var(--student-text); font-size: .82rem; }
 @media (max-width: 430px) {
   .marketplace-board-toolbar { gap: .45rem; }
-  .marketplace-board-toolbar .request-priority-filter { flex: 1 0 100%; order: 3; }
+  .marketplace-board-toolbar .request-priority-filter { flex: 1 0 100%; box-sizing: border-box; order: 3; }
   .marketplace-listing__header { column-gap: .48rem; }
   .marketplace-listing__header .marketplace-card__icon { width: 34px; height: 34px; }
 }
@@ -143,6 +156,10 @@
 }
 
 @media (max-width: 360px) {
+  .marketplace-board-toolbar .request-priority-filter {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .marketplace-upload-checklist {
     padding: 8px;
     font-size: 0.8125rem;

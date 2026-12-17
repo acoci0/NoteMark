@@ -6,6 +6,7 @@ import {
   FileText,
   CalendarDays,
   SlidersHorizontal,
+  RotateCcw,
   FileUp,
   ListChecks,
   Sparkles,
@@ -675,9 +676,10 @@ export default function StudentMarketplacePage() {
           {boardSearch && (
             <button
               type="button"
-              className="secondary-button"
+              className="primary-button nm-action nm-action--accent"
               onClick={() => setBoardSearch("")}
             >
+              <RotateCcw size={17} aria-hidden="true" />
               Aramayı temizle
             </button>
           )}
@@ -744,7 +746,14 @@ export default function StudentMarketplacePage() {
             görünecek.
           </p>
           {priorityFilter !== "All" && (
-            <button type="button" className="secondary-button" onClick={() => setPriorityFilter("All")}>Filtreleri temizle</button>
+            <button
+              type="button"
+              className="primary-button nm-action nm-action--accent"
+              onClick={() => setPriorityFilter("All")}
+            >
+              <RotateCcw size={17} aria-hidden="true" />
+              Filtreleri temizle
+            </button>
           )}
         </section>
       ) : displayedRequests.length === 0 ? (
