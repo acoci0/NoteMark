@@ -39,6 +39,10 @@ review_started = threading.Event()
 release_review = threading.Event()
 stall_review = threading.Event()
 review_calls = []
+pdf_obs_mode = None
+pdf_obs_calls = []
+pdf_obs_secret = "NOTMARK_SYNTHETIC_PRIVATE_OBS_91742"
+
 review_calls_lock = threading.Lock()
 
 def review_call_count():
@@ -64,6 +68,54 @@ class Stub(BaseHTTPRequestHandler):
             if stall_review.is_set():
                 review_started.set()
                 release_review.wait(30)
+        if kind == 'note_document' and pdf_obs_mode is not None:
+            mode = pdf_obs_mode
+            pdf_obs_calls.append(mode)
+
+            if mode == "invalid_json":
+                status = 200
+                raw = b'{"output":'
+            elif mode == "response_error":
+                status = 200
+                raw = json.dumps({
+                    "error": {"message": pdf_obs_secret}
+                }).encode()
+            elif mode == "refusal":
+                status = 200
+                raw = json.dumps({
+                    "output": [{
+                        "type": "message",
+                        "content": [{
+                            "type": "refusal",
+                            "refusal": pdf_obs_secret
+                        }]
+                    }]
+                }).encode()
+            elif mode == "incomplete":
+                status = 200
+                raw = json.dumps({
+                    "status": "incomplete",
+                    "output": [],
+                    "incomplete_details": {
+                        "reason": pdf_obs_secret
+                    }
+                }).encode()
+            else:
+                status = int(mode)
+                raw = json.dumps({
+                    "error": {"message": pdf_obs_secret}
+                }).encode()
+
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            try:
+                self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+
         if kind == 'note_document':
             blocks = [
                 dict(type='paragraph', heading=None, text='Işık, çığ, öğüt, Şule, ıslak ve ölçüm.', latex=None, items=[]),
@@ -99,7 +151,7 @@ def lookup(kind, search, **kwargs):
     return records[0]['id']
 
 def run():
-    global base
+    global base, pdf_obs_mode
     root=Path(__file__).resolve().parents[1]
     api_source=root/'backend'/'NotMarket.Api'
     assembly=api_source/'bin'/'Release'/'net10.0'/'NotMarket.Api.dll'
@@ -1189,6 +1241,61 @@ def run():
                         headers={'Idempotency-Key': key},
                         origin=origin, ok=ok)
 
+                # PDF_OBS_ACCEPTANCE_V1
+                obs_enabled = os.environ.get("NOTMARK_QA_PDF_OBS") == "1"
+
+                def obs_lines(attempt_id):
+                    return [
+                        line
+                        for logfile in Path(work).glob("api-*.log")
+                        for line in logfile.read_text(errors="replace").splitlines()
+                        if str(attempt_id) in line
+                    ]
+
+                def obs_expect(attempt_id, *fields):
+                    wait_for(
+                        lambda: any(
+                            all(field in line for field in fields)
+                            for line in obs_lines(attempt_id)
+                        ),
+                        "Missing PDF telemetry: " + ", ".join(fields),
+                        seconds=30
+                    )
+
+                def obs_success(attempt_id):
+                    for stage in (
+                        "PDF_COMPILATION",
+                        "PUBLICATION_STAGING",
+                        "STORAGE_UPLOAD",
+                        "PUBLICATION_DATABASE"
+                    ):
+                        obs_expect(
+                            attempt_id,
+                            "PDF stage completed.",
+                            "Stage: " + stage + ",",
+                            "DurationMs:"
+                        )
+
+                    obs_expect(
+                        attempt_id,
+                        "PDF generation ended.",
+                        "FinalStage: COMPLETED",
+                        "TotalDurationMs:"
+                    )
+
+                    obs_expect(
+                        attempt_id,
+                        "PDF attempt number.",
+                        "AttemptNumber:"
+                    )
+
+                    for line in obs_lines(attempt_id):
+                        for value in re.findall(
+                            r"(?:TotalDurationMs|DurationMs):\s*(-?\d+)",
+                            line
+                        ):
+                            assert int(value) >= 0, line
+
                 def execution_count():
                     return int(sql("""
                         SELECT "PdfGenerationAttemptCount"
@@ -1232,6 +1339,50 @@ def run():
 
                 print('PASS AD-PDF-02: completion between queries',
                       'attemptId=', attempt_id, 'jobs=1')
+
+                if obs_enabled:
+                    obs_success(attempt_id)
+                    print("PASS PDF-OBS-01: successful stage telemetry")
+
+                # PDF_OBS_ACCEPTANCE_V2
+                if obs_enabled:
+                    metadata = sql("""
+                        SELECT concat_ws('|',
+                            "PdfGenerationModelName",
+                            "PdfConversionPromptVersion",
+                            "PdfTemplateVersion",
+                            "PdfCompilerName")
+                        FROM "NoteSubmissions"
+                        WHERE "Id"=:'id'::uuid
+                    """, id=note["id"]).split("|")
+
+                    assert len(metadata) == 4 and all(metadata)
+
+                    model, prompt, template, compiler_name = metadata
+
+                    obs_expect(
+                        attempt_id,
+                        "PDF generation metadata.",
+                        "Model: " + model + ",",
+                        "PromptVersion: " + prompt + ",",
+                        "TemplateVersion: " + template
+                    )
+
+                    obs_expect(
+                        attempt_id,
+                        "PDF compiler completed.",
+                        "Compiler: " + compiler_name + ",",
+                        "Bytes:"
+                    )
+
+                    obs_expect(
+                        attempt_id,
+                        "PDF cache status.",
+                        "ConversionCacheHit: True",
+                        "LatexCacheHit: True"
+                    )
+
+                    print("PASS PDF-OBS-10: persisted metadata and cache telemetry")
 
                 replay = retry(key)
 
@@ -1315,6 +1466,24 @@ def run():
                         assert execution_count() == before + 1
                         assert key_count(failed_key) == 1
 
+                        if obs_enabled:
+                            obs_expect(
+                                failed_attempt["attemptId"],
+                                "PDF generation stage failed.",
+                                "Stage: PDF_COMPILATION,",
+                                "ErrorCode: PDF_COMPILATION_FAILED",
+                                "DurationMs:"
+                            )
+
+                            obs_expect(
+                                failed_attempt["attemptId"],
+                                "PDF generation ended.",
+                                "FinalStage: PDF_COMPILATION",
+                                "TotalDurationMs:"
+                            )
+
+                            print("PASS PDF-OBS-05: compiler failure telemetry")
+
                         current_path = sql("""
                             SELECT "GeneratedPdfBlobPath"
                             FROM "NoteSubmissions"
@@ -1340,6 +1509,11 @@ def run():
                             ['attemptStatus'] == 'completed',
                         'Recovery generation did not complete',
                         seconds=60)
+
+                    if obs_enabled:
+                        recovery_state = attempt_state(recovery_key)
+                        obs_success(recovery_state["attemptId"])
+                        print("PASS PDF-OBS-07: successful retry telemetry")
 
 
                 assert fixture_mode
@@ -1553,6 +1727,20 @@ def run():
                     assert (app/"App_Data"/"notes"/result_path
                             ).read_bytes().startswith(b'%PDF-')
 
+                    if obs_enabled:
+                        recovered_id = recovered["attemptId"]
+
+                        obs_success(recovered_id)
+
+                        starts = [
+                            line for line in obs_lines(recovered_id)
+                            if "PDF generation started." in line
+                        ]
+
+                        assert len(starts) == 2, starts
+
+                        print("PASS PDF-OBS-08: same attempt recovered across two executions")
+
                     print('PASS AD-PDF-09: abrupt worker recovery',
                           'attemptId=', recovered['attemptId'],
                           'logical_jobs=1', 'executions=2')
@@ -1615,7 +1803,164 @@ def run():
                 assert set(storage_root.rglob('*.pdf')) - before_files == {storage_root/staged_path}
                 assert sql("""SELECT count(*) FROM "NotePdfPublications"
                     WHERE "AttemptId"=:'id'::uuid""", id=staged_attempt) == '0'
+                if obs_enabled:
+                    obs_expect(
+                        staged_attempt,
+                        "PDF stage started.",
+                        "Stage: PUBLICATION_RECOVERY"
+                    )
+
+                    obs_expect(
+                        staged_attempt,
+                        "PDF stage completed.",
+                        "Stage: STORAGE_UPLOAD,",
+                        "DurationMs:"
+                    )
+
+                    obs_expect(
+                        staged_attempt,
+                        "PDF stage completed.",
+                        "Stage: PUBLICATION_DATABASE,",
+                        "DurationMs:"
+                    )
+
+                    obs_expect(
+                        staged_attempt,
+                        "PDF generation ended.",
+                        "FinalStage: COMPLETED",
+                        "TotalDurationMs:"
+                    )
+
+                    starts = [
+                        line for line in obs_lines(staged_attempt)
+                        if "PDF generation started." in line
+                    ]
+
+                    assert len(starts) == 2, starts
+
+                    print("PASS PDF-OBS-09: staged publication recovery telemetry")
+
                 print('PASS AD-PDF-11: post-storage interruption recovered with the same PDF and zero extra objects')
+                if obs_enabled:
+                    assert fixture_mode
+
+                    previous_path = sql("""
+                        SELECT "GeneratedPdfBlobPath"
+                        FROM "NoteSubmissions"
+                        WHERE "Id"=:'id'::uuid
+                    """, id=note["id"])
+
+                    previous_file = storage_root / previous_path
+                    previous_bytes = previous_file.read_bytes()
+
+                    # Invalidate only this synthetic submission's cache
+                    # in the disposable local PostgreSQL database.
+                    sql("""
+                        UPDATE "NotePdfGenerationArtifacts"
+                        SET "SourceDocumentSha256" = repeat('0',64)
+                        WHERE "NoteSubmissionId"=:'id'::uuid
+                    """, id=note["id"])
+
+                    try:
+                        for mode, case, error_code, http_status in (
+                            ("429", "02", "OPENAI_HTTP_ERROR", 429),
+                            ("503", "03", "OPENAI_HTTP_ERROR", 503),
+                            ("invalid_json", "04", "OPENAI_INVALID_JSON", None),
+                            ("response_error", None, "OPENAI_CONVERSION_FAILED", None),
+                            ("refusal", None, "OPENAI_CONVERSION_FAILED", None),
+                            ("incomplete", None, "OPENAI_CONVERSION_FAILED", None),
+                        ):
+                            pdf_obs_mode = mode
+                            calls_before = len(pdf_obs_calls)
+                            failure_key = str(uuid.uuid4())
+                            failure_id = retry(failure_key)["attemptId"]
+
+                            wait_for(
+                                lambda: attempt_state(failure_key)["attemptStatus"] == "failed",
+                                "Expected OpenAI failure: " + mode,
+                                seconds=90
+                            )
+
+                            assert len(pdf_obs_calls) > calls_before
+                            assert all(
+                                value == mode
+                                for value in pdf_obs_calls[calls_before:]
+                            )
+
+                            obs_fields = [
+                                "PDF generation stage failed.",
+                                "Stage: OPENAI_CONVERSION,",
+                                "ErrorCode: " + error_code + ",",
+                                "DurationMs:"
+                            ]
+
+                            if http_status is not None:
+                                obs_fields.append("HttpStatus: " + str(http_status) + ",")
+
+                            obs_expect(failure_id, *obs_fields)
+
+                            obs_expect(
+                                failure_id,
+                                "PDF generation ended.",
+                                "FinalStage: OPENAI_CONVERSION",
+                                "TotalDurationMs:"
+                            )
+
+                            stored_error = sql("""
+                                SELECT coalesce("PdfGenerationError",'')
+                                FROM "NoteSubmissions"
+                                WHERE "Id"=:'id'::uuid
+                            """, id=note["id"])
+
+                            assert pdf_obs_secret not in stored_error
+
+                            assert all(
+                                pdf_obs_secret not in f.read_text(errors="replace")
+                                for f in Path(work).glob("api-*.log")
+                            )
+
+                            assert previous_file.read_bytes() == previous_bytes
+
+                            if case:
+                                print("PASS PDF-OBS-" + case + ": " + mode)
+                            else:
+                                print("PASS OpenAI response redaction: " + mode)
+
+                    finally:
+                        pdf_obs_mode = None
+
+                    recovery_key = str(uuid.uuid4())
+                    recovery_id = retry(recovery_key)["attemptId"]
+
+                    wait_for(
+                        lambda: attempt_state(recovery_key)["attemptStatus"] == "completed",
+                        "OpenAI failure recovery did not complete",
+                        seconds=90
+                    )
+
+                    obs_success(recovery_id)
+
+                    obs_expect(
+                        recovery_id,
+                        "PDF stage completed.",
+                        "Stage: OPENAI_CONVERSION,",
+                        "DurationMs:"
+                    )
+
+                    obs_expect(
+                        recovery_id,
+                        "PDF cache status.",
+                        "ConversionCacheHit: False",
+                        "LatexCacheHit: False"
+                    )
+
+                    assert all(
+                        pdf_obs_secret not in f.read_text(errors="replace")
+                        for f in Path(work).glob("api-*.log")
+                    )
+
+                    print("PASS PDF-OBS-06: sensitive response redaction and recovery")
+
                 print('ADMIN PDF EXTENDED ACCEPTANCE: COMPLETE')
 
 
