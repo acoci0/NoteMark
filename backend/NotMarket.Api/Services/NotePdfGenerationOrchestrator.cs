@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -93,6 +94,34 @@ public sealed class NotePdfGenerationOrchestrator(
         cancellationToken = workCancellation.Token;
 
         var publicationStagingStarted = false;
+        var totalTimer = Stopwatch.StartNew();
+        var stageTimer = Stopwatch.StartNew();
+        var stage = "SUBMISSION_LOAD";
+
+        using var logScope = logger.BeginScope(
+            new Dictionary<string, object>
+            {
+                ["PdfAttemptId"] = attemptId,
+                ["NoteSubmissionId"] = noteSubmissionId
+            });
+
+        void EnterStage(string next)
+        {
+            logger.LogInformation(
+                "PDF stage completed. AttemptId: {AttemptId}, Stage: {Stage}, DurationMs: {DurationMs}",
+                attemptId, stage, stageTimer.ElapsedMilliseconds);
+
+            stage = next;
+            stageTimer.Restart();
+
+            logger.LogInformation(
+                "PDF stage started. AttemptId: {AttemptId}, Stage: {Stage}",
+                attemptId, stage);
+        }
+
+        logger.LogInformation(
+            "PDF generation started. AttemptId: {AttemptId}, NoteSubmissionId: {NoteSubmissionId}",
+            attemptId, noteSubmissionId);
 
         try
         {
@@ -116,17 +145,32 @@ public sealed class NotePdfGenerationOrchestrator(
              *
              * sonucunda geçilmiş olmalıdır.
              */
+            EnterStage("APPROVAL_VALIDATION");
+
+            logger.LogInformation(
+                "PDF attempt number. AttemptId: {AttemptId}, AttemptNumber: {AttemptNumber}",
+                attemptId, submission.PdfGenerationAttemptCount);
+
             await ValidateGenerationApprovalAsync(
                 submission,
                 cancellationToken);
+
+            EnterStage("PUBLICATION_LOOKUP");
 
             var staged = await db.NotePdfPublications.SingleOrDefaultAsync(
                 x => x.AttemptId == attemptId, cancellationToken);
             if (staged is not null)
             {
                 publicationStagingStarted = true;
-                return await PublishAsync(submission, staged, leaseToken, cancellationToken);
+                EnterStage("PUBLICATION_RECOVERY");
+                var recovered = await PublishAsync(
+                    submission, staged, leaseToken, cancellationToken,
+                    EnterStage);
+                EnterStage("COMPLETED");
+                return recovered;
             }
+
+            EnterStage("SOURCE_READ");
 
             await using var originalDocument =
                 await storage.OpenReadAsync(
@@ -155,6 +199,8 @@ public sealed class NotePdfGenerationOrchestrator(
                 throw new InvalidOperationException(
                     "Orijinal not PDF'i izin verilen dosya boyutunu aşıyor.");
             }
+
+            EnterStage("CONVERSION_CACHE_LOOKUP");
 
             var sourceDocumentSha256 =
                 CalculateSha256(
@@ -229,6 +275,8 @@ public sealed class NotePdfGenerationOrchestrator(
 
             if (!conversionCacheHit)
             {
+                EnterStage("OPENAI_CONVERSION");
+
                 var conversionInput =
                     new NoteContentConversionInput(
                         submission.Id,
@@ -298,6 +346,8 @@ public sealed class NotePdfGenerationOrchestrator(
              * Yalnızca şablon değişmişse OpenAI
              * çağrılmadan yeniden render edilir.
              */
+            EnterStage("LATEX_CACHE_LOOKUP");
+
             var latexCacheHit =
                 conversionCacheHit &&
                 artifact is not null &&
@@ -308,6 +358,10 @@ public sealed class NotePdfGenerationOrchestrator(
                     StringComparison.Ordinal) &&
                 !string.IsNullOrWhiteSpace(
                     artifact.LatexSource);
+
+            logger.LogInformation(
+                "PDF cache status. AttemptId: {AttemptId}, ConversionCacheHit: {ConversionCacheHit}, LatexCacheHit: {LatexCacheHit}",
+                attemptId, conversionCacheHit, latexCacheHit);
 
             string latexSource;
             string templateVersion;
@@ -330,6 +384,8 @@ public sealed class NotePdfGenerationOrchestrator(
             }
             else
             {
+                EnterStage("LATEX_RENDER");
+
                 var generatedAt =
                     DateTimeOffset.UtcNow;
 
@@ -379,6 +435,8 @@ public sealed class NotePdfGenerationOrchestrator(
                 !latexCacheHit
             )
             {
+                EnterStage("ARTIFACT_PERSISTENCE");
+
                 var documentModelJson =
                     conversionCacheHit
                         ? artifact!
@@ -478,6 +536,12 @@ public sealed class NotePdfGenerationOrchestrator(
              * LaTeX kaynağı izole geçici klasörde
              * gerçek PDF dosyasına dönüştürülür.
              */
+            logger.LogInformation(
+                "PDF generation metadata. AttemptId: {AttemptId}, Model: {Model}, PromptVersion: {PromptVersion}, TemplateVersion: {TemplateVersion}",
+                attemptId, modelName, promptVersion, templateVersion);
+
+            EnterStage("PDF_COMPILATION");
+
             var compilationResult =
                 await pdfCompiler.CompileAsync(
                     new LatexPdfCompilationInput(
@@ -490,6 +554,13 @@ public sealed class NotePdfGenerationOrchestrator(
             {
                 throw new InvalidOperationException("Üretilen PDF izin verilen boyutta değil.");
             }
+
+            logger.LogInformation(
+                "PDF compiler completed. AttemptId: {AttemptId}, Compiler: {Compiler}, Bytes: {Bytes}",
+                attemptId, compilationResult.CompilerName,
+                compilationResult.PdfBytes.Length);
+
+            EnterStage("PUBLICATION_STAGING");
 
             staged = new NotePdfPublication
             {
@@ -515,14 +586,35 @@ public sealed class NotePdfGenerationOrchestrator(
                 await stageTx.CommitAsync(CancellationToken.None);
             }
 
-            return await PublishAsync(submission, staged, leaseToken, cancellationToken);
+            EnterStage("PUBLICATION");
+            var result = await PublishAsync(
+                submission, staged, leaseToken, cancellationToken,
+                EnterStage);
+            EnterStage("COMPLETED");
+            return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            logger.LogWarning(
+                "PDF generation cancelled. AttemptId: {AttemptId}, Stage: {Stage}, DurationMs: {DurationMs}",
+                attemptId, stage, stageTimer.ElapsedMilliseconds);
             throw;
         }
         catch (Exception exception)
         {
+            var errorCode = ClassifyFailure(stage, exception);
+
+            var httpStatus = exception is HttpRequestException http &&
+                http.StatusCode.HasValue
+                    ? (int?)http.StatusCode.Value
+                    : null;
+
+            logger.LogError(
+                "PDF generation stage failed. AttemptId: {AttemptId}, Stage: {Stage}, ErrorCode: {ErrorCode}, ExceptionType: {ExceptionType}, HttpStatus: {HttpStatus}, DurationMs: {DurationMs}, RecoverablePublication: {RecoverablePublication}",
+                attemptId, stage, errorCode, exception.GetType().Name,
+                httpStatus, stageTimer.ElapsedMilliseconds,
+                publicationStagingStarted);
+
             // A publish failure or uncertain commit is recoverable at the same
             // key after the lease expires; do not mark failed or delete its PDF.
             if (!publicationStagingStarted)
@@ -534,6 +626,10 @@ public sealed class NotePdfGenerationOrchestrator(
         {
             heartbeatCancellation.Cancel();
             await heartbeat;
+
+            logger.LogInformation(
+                "PDF generation ended. AttemptId: {AttemptId}, FinalStage: {Stage}, TotalDurationMs: {TotalDurationMs}",
+                attemptId, stage, totalTimer.ElapsedMilliseconds);
         }
     }
 
@@ -541,13 +637,18 @@ public sealed class NotePdfGenerationOrchestrator(
         NoteSubmission submission,
         NotePdfPublication staged,
         Guid leaseToken,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<string> enterStage)
     {
+        enterStage("STORAGE_UPLOAD");
+
         var destination = NoteGeneratedPath.ForAttempt(submission.Id, staged.AttemptId);
         await using var document = new MemoryStream(staged.Bytes, writable: false);
         var path = await storage.SaveGeneratedAsync(destination, document, ct);
         if (!string.Equals(path, destination, StringComparison.Ordinal))
             throw new InvalidOperationException("Unexpected generated PDF destination.");
+
+        enterStage("PUBLICATION_DATABASE");
 
         var previous = submission.GeneratedPdfBlobPath;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
@@ -579,6 +680,8 @@ public sealed class NotePdfGenerationOrchestrator(
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(CancellationToken.None);
         }
+
+        enterStage("PUBLICATION_CLEANUP");
 
         if (!string.IsNullOrWhiteSpace(previous) &&
             !string.Equals(previous, path, StringComparison.Ordinal))
@@ -642,6 +745,50 @@ public sealed class NotePdfGenerationOrchestrator(
 
             workCancellation.Cancel();
         }
+    }
+
+    private static string ClassifyFailure(
+        string stage,
+        Exception exception)
+    {
+        var timeout = exception is TimeoutException ||
+            exception.GetBaseException() is TimeoutException;
+
+        return stage switch
+        {
+            "OPENAI_CONVERSION" when timeout
+                => "OPENAI_TIMEOUT",
+            "OPENAI_CONVERSION" when exception is HttpRequestException http &&
+                http.StatusCode.HasValue
+                => "OPENAI_HTTP_ERROR",
+            "OPENAI_CONVERSION" when exception is HttpRequestException
+                => "OPENAI_NETWORK_ERROR",
+            "OPENAI_CONVERSION" when exception is JsonException
+                => "OPENAI_INVALID_JSON",
+            "OPENAI_CONVERSION" when exception is OperationCanceledException
+                => "OPENAI_REQUEST_CANCELLED",
+            "OPENAI_CONVERSION"
+                => "OPENAI_CONVERSION_FAILED",
+            "SOURCE_READ"
+                => "SOURCE_READ_FAILED",
+            "LATEX_RENDER"
+                => "LATEX_RENDER_FAILED",
+            "PDF_COMPILATION" when timeout
+                => "PDF_COMPILATION_TIMEOUT",
+            "PDF_COMPILATION"
+                => "PDF_COMPILATION_FAILED",
+            "STORAGE_UPLOAD"
+                => "STORAGE_UPLOAD_FAILED",
+            "PUBLICATION_DATABASE"
+                => "PUBLICATION_DATABASE_FAILED",
+            "PUBLICATION_STAGING"
+                => "PUBLICATION_STAGING_FAILED",
+            "ARTIFACT_PERSISTENCE"
+                => "ARTIFACT_PERSISTENCE_FAILED",
+            "APPROVAL_VALIDATION"
+                => "APPROVAL_VALIDATION_FAILED",
+            _ => "PDF_STAGE_FAILED"
+        };
     }
 
     private static string CalculateSha256(
