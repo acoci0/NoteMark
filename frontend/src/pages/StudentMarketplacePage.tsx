@@ -600,6 +600,7 @@ export default function StudentMarketplacePage() {
 
             const { data } = await studentApi.post<StudentNoteSubmissionCreated>(
               "/student/note-submissions", form, {
+                timeout: 60_000,
                 signal: action.signal,
                 headers: { "Idempotency-Key": key },
               },
