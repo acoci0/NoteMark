@@ -37,6 +37,8 @@ type ApiErrorResponse = {
   message?: string;
 };
 
+const QUESTION_QUOTE_DELAY_MS = 275;
+
 type PriceQuote = { min: number; max: number; multiplier: number; durationDays: number };
 const priceNumber = new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -117,7 +119,6 @@ export default function StudentNoteRequestPage() {
     );
 
   const [priority, setPriority] = useState<NoteRequestPriority>("Normal");
-  const [quote, setQuote] = useState<{ key: string; data?: PriceQuote } | null>(null);
   const [quoteRetry, setQuoteRetry] = useState(0);
 
   const [
@@ -199,22 +200,52 @@ export default function StudentNoteRequestPage() {
    * yeniden hesaplanır.
    */
   const quotedQuestionCount = contentType === "StudyQuestions" ? questionCount : undefined;
-  const quoteKey = `${contentType}:${quotedQuestionCount ?? ""}:${priority}:${quoteRetry}`;
+  // A return to the same count after another selection still needs a fresh quote.
+  const quoteKey = useMemo(
+    () => ({ contentType, questionCount: quotedQuestionCount, priority, retry: quoteRetry }),
+    [contentType, quotedQuestionCount, priority, quoteRetry],
+  );
+  const [quote, setQuote] = useState<{ key: typeof quoteKey; data?: PriceQuote } | null>(null);
   const priceRange = quote?.key === quoteKey ? quote.data : undefined;
   const quoteFailed = quote?.key === quoteKey && !quote.data;
 
+  const previousQuoteKey = useRef<typeof quoteKey | null>(null);
+
   useEffect(() => {
+    const previous = previousQuoteKey.current;
+    previousQuoteKey.current = quoteKey;
+
     const controller = new AbortController();
-    studentApi.get<PriceQuote>("/student/note-requests/quote", {
-      signal: controller.signal,
-      params: { contentType, questionCount: quotedQuestionCount, priority },
-    }).then(({ data }) => {
-      if (!controller.signal.aborted) setQuote({ key: quoteKey, data });
-    }).catch(() => {
-      if (!controller.signal.aborted) setQuote({ key: quoteKey });
-    });
-    return () => controller.abort();
-  }, [contentType, quotedQuestionCount, priority, quoteKey]);
+    const { contentType, questionCount, priority } = quoteKey;
+
+    // Debounce only changes to the selected question count.
+    const shouldDebounce =
+      previous !== null &&
+      contentType === "StudyQuestions" &&
+      previous.contentType === contentType &&
+      previous.questionCount !== questionCount &&
+      previous.priority === priority &&
+      previous.retry === quoteKey.retry;
+    const loadQuote = async () => {
+      try {
+        const { data } = await studentApi.get<PriceQuote>("/student/note-requests/quote", {
+          signal: controller.signal,
+          params: { contentType, questionCount, priority },
+        });
+        if (!controller.signal.aborted) setQuote({ key: quoteKey, data });
+      } catch {
+        if (!controller.signal.aborted) setQuote({ key: quoteKey });
+      }
+    };
+    const timer = shouldDebounce
+      ? window.setTimeout(loadQuote, QUESTION_QUOTE_DELAY_MS)
+      : undefined;
+    if (timer === undefined) void loadQuote();
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [quoteKey]);
 
   useEffect(() => {
     const load =
