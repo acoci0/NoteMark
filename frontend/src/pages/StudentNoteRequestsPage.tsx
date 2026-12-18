@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   BookOpen,
   CalendarDays,
   FileText,
@@ -507,7 +508,7 @@ export default function StudentNoteRequestsPage({
               {requestedId ? "Talep Detayı" : view === "paused" ? "Beklemeye Aldıklarım" : "Taleplerim"}
             </h1>
 
-            {!loading && (
+            {!loading && (!error || visibleRequests.length > 0) && (
               <span className="student-request-count">
                 {visibleRequests.length} talep
               </span>
@@ -531,12 +532,13 @@ export default function StudentNoteRequestsPage({
       )}
 
       {error && (
-        <div className="note-request-message note-request-message--error">
-          {error}
+        <div className="note-request-message note-request-message--error nm-feedback nm-feedback--error" role="alert">
+          <AlertTriangle size={18} aria-hidden="true" />
+          <span>{error}</span>
         </div>
       )}
 
-      {loading ? <p role="status">Talepler yükleniyor…</p> : visibleRequests.length === 0 ? (
+      {loading ? <p role="status">Talepler yükleniyor…</p> : visibleRequests.length === 0 ? error ? null : (
         emptyStatePhase === "waiting" ? null : (
         <section
           className={`marketplace-empty notmark-request-board-empty${

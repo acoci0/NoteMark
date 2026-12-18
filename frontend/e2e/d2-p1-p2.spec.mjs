@@ -555,3 +555,46 @@ for (const width of [320, 1100]) {
     await expect(page).toHaveURL(/\/student\/note-requests$/);
   });
 }
+
+for (const [path, endpoint, empty] of [
+  ['note-requests', 'student/note-requests/mine', '.notmark-request-board-empty, .student-request-count'],
+  ['note-requests/paused', 'student/note-requests/mine', '.notmark-request-board-empty, .student-request-count'],
+  ['purchases', 'orders', '.student-purchases-empty, .student-purchases-count'],
+  ['note-submissions', 'student/note-submissions', '.note-submissions-empty, .note-submissions-count'],
+]) {
+  test('Yükleme hatasında boş liste gösterilmez: ' + path, async ({ page }) => {
+    await setup(page);
+    await page.route(url => url.pathname.endsWith('/api/' + endpoint),
+      route => body(route, { message: 'Liste yüklenemedi.' }, 500));
+    await page.goto('/student/' + path);
+    const alert = page.locator('.nm-feedback--error[role="alert"]');
+    await expect(alert).toBeVisible();
+    await expect(alert.locator('svg')).toBeVisible();
+    await expect(page.locator(empty)).toHaveCount(0);
+    const colors = [];
+    for (const theme of ['light', 'dark']) {
+      await page.locator('.student-app-shell').evaluate((el, value) => el.dataset.theme = value, theme);
+      await expect(alert).toHaveCSS('background-image', /linear-gradient/);
+      colors.push(await alert.evaluate(el => getComputedStyle(el).backgroundImage));
+    }
+    expect(colors[0]).not.toBe(colors[1]);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(alert).toHaveCSS('animation-name', 'none');
+  });
+}
+
+test('Fiyat hatası ve temalı yeniden hesaplama', async ({ page }) => {
+  await setup(page);
+  let failed = true;
+  await page.route(url => url.pathname.endsWith('/student/note-requests/quote'), route =>
+    failed ? body(route, {}, 500) : body(route, { min: 90, max: 140, multiplier: 1, durationDays: 14 }));
+  await page.goto('/student/note-requests/new');
+  const retry = page.getByRole('button', { name: 'Fiyatı tekrar hesapla' });
+  await expect(page.locator('.request-price-error')).toContainText('Hesaplanamadı');
+  await expect(retry).toHaveClass(/nm-action--accent/);
+  await expect(retry).toHaveCSS('background-image', /linear-gradient/);
+  failed = false;
+  await retry.click();
+  await expect(page.locator('.request-price-summary strong').first()).toContainText('140');
+  await expect(retry).toHaveCount(0);
+});

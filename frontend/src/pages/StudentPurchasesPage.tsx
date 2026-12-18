@@ -234,7 +234,7 @@ export default function StudentPurchasesPage() {
               Satın Aldıklarım
             </h1>
 
-            {!loading && (
+            {!loading && (!error || orders.length > 0) && (
               <span className="student-purchases-count">
                 <ReceiptText size={14} />
 
@@ -252,8 +252,9 @@ export default function StudentPurchasesPage() {
       </header>
 
       {error && (
-        <div className="note-request-message note-request-message--error" role="alert">
-          {error}
+        <div className="note-request-message note-request-message--error nm-feedback nm-feedback--error" role="alert">
+          <AlertTriangle size={18} aria-hidden="true" />
+          <span>{error}</span>
         </div>
       )}
       {cancelConfirmed && (
@@ -262,7 +263,7 @@ export default function StudentPurchasesPage() {
           {cancelRefreshError && (
             <>
               <p>{cancelRefreshError}</p>
-              <button type="button" className="secondary-button"
+              <button type="button" className="secondary-button nm-action nm-action--accent"
                 disabled={refreshingOrders}
                 onClick={() => void retryRefresh()}>
                 {refreshingOrders ? "Liste yenileniyor..." : "Listeyi yeniden dene"}
@@ -272,7 +273,7 @@ export default function StudentPurchasesPage() {
         </div>
       )}
 
-      {orders.length === 0 ? (
+      {orders.length === 0 ? error ? null : (
         <section className="student-purchases-empty">
           <FileText size={30} />
 
