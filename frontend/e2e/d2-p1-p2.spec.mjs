@@ -649,3 +649,50 @@ for (const width of [320, 1100]) {
     expect(await group.evaluate(el => getComputedStyle(el, '::before').transitionDuration)).toBe('0s');
   });
 }
+
+test('Pano araç çubuğu: hizalama, arama ve tema parıltısı', async ({ page, browserName }) => {
+  await page.setViewportSize({ width: 1280, height: 850 });
+  const calls = await openBoard(page);
+  const before = calls();
+  const bar = page.locator('.marketplace-board-toolbar');
+  const input = bar.getByRole('searchbox');
+  await expect(input).toHaveAttribute('placeholder', 'Ders veya konu ara...');
+  await expect(bar.locator('.marketplace-board-search > svg')).toBeVisible();
+  await expect(bar).not.toContainText('Gösterilen talep:');
+  await expect(page.locator('.board-result-status')).toHaveCSS('clip-path', 'inset(50%)');
+  const description = await page.locator('.marketplace-board-header > p').boundingBox();
+  const bounds = await bar.boundingBox();
+  expect(Math.abs(bounds.y - description.y - description.height - 28)).toBeLessThan(1);
+  if (browserName === 'chromium') {
+    await page.mouse.move(0, 0);
+    const border = await bar.evaluate(el => getComputedStyle(el).borderColor);
+    await bar.hover();
+    await expect(bar).not.toHaveCSS('border-color', border);
+  }
+  const controls = bar.locator('.request-priority-filter, .board-sort, .marketplace-board-search');
+  await expect(controls).toHaveCount(3);
+  for (const width of [1280, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 850 });
+    const layout = await controls.evaluateAll(els => els.map(el => {
+      const r = el.getBoundingClientRect();
+      return [r.left, r.right, r.top + r.height / 2, r.height];
+    }));
+    for (const [left, right, , height] of layout) {
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(right).toBeLessThanOrEqual(width);
+      expect(height).toBeGreaterThanOrEqual(44);
+    }
+    if (width === 1280) {
+      expect(layout[0][1]).toBeLessThan(layout[1][0]);
+      expect(layout[1][1]).toBeLessThan(layout[2][0]);
+      for (const item of layout) expect(Math.abs(item[2] - layout[0][2])).toBeLessThan(1);
+    }
+    await input.fill('Analiz');
+    await expect(headings(page)).toHaveText(['Analiz II']);
+    await bar.getByRole('button', { name: 'Aramayı temizle' }).click();
+    await expect(input).toBeFocused();
+    await expect(headings(page)).toHaveCount(3);
+    expect(await bar.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  }
+  expect(calls()).toBe(before);
+});

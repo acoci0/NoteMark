@@ -75,7 +75,7 @@ test('D1: filtre korunarak 503 -> Tekrar dene -> başarı', async ({ page }) => 
   await page.getByRole('button', { name: 'Acil' }).click();
   await expect(page.getByRole('heading', { name: 'Pano yüklenemedi' })).toBeVisible();
   await page.getByRole('button', { name: 'Tekrar dene' }).click();
-  await expect(page.getByText('Gösterilen talep: 1')).toBeVisible();
+  await expect(page.locator('.board-result-status')).toHaveText('Gösterilen talep: 1');
   await expect(page.getByRole('button', { name: 'Acil' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('heading', { name: 'Analiz II' })).toBeVisible();
 });
