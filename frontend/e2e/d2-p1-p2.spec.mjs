@@ -598,3 +598,54 @@ test('Fiyat hatası ve temalı yeniden hesaplama', async ({ page }) => {
   await expect(page.locator('.request-price-summary strong').first()).toContainText('140');
   await expect(retry).toHaveCount(0);
 });
+
+for (const width of [320, 1100]) {
+  test('Pano sıralaması, arama ve klavye ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const items = [
+      { ...records[0], courseName: 'Şiir', createdAt: '2026-01-02', expiresAt: null,
+        suggestedMinPrice: 45, suggestedMaxPrice: 200 },
+      { ...records[1], courseName: 'Tarih', createdAt: '2026-01-03', expiresAt: '2099-02-01',
+        suggestedMinPrice: 15, suggestedMaxPrice: 120 },
+      { ...records[2], courseName: 'Sanat', createdAt: '2026-01-01', expiresAt: '2099-01-01',
+        suggestedMinPrice: 25, suggestedMaxPrice: 150 },
+    ].map(item => ({ ...item, topic: 'Ders' }));
+    let calls = 0;
+    await setup(page, { board: route => { calls++; return body(route, items); } });
+    await page.goto('/student/marketplace');
+    await expect(headings(page)).toHaveText(['Şiir', 'Tarih', 'Sanat']);
+    const initialCalls = calls;
+    const bar = page.locator('.marketplace-board-toolbar');
+    const toggle = bar.locator('summary');
+    await expect(bar.getByText('Öncelik', { exact: true })).toHaveCount(0);
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(bar.locator('.board-sort-options')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(toggle).toBeFocused();
+    await expect(bar.locator('.board-sort-options')).toBeHidden();
+    for (const [option, order] of [
+      ['En yeni', [1, 0, 2]], ['En eski', [2, 0, 1]], ['En yüksek fiyat', [0, 2, 1]],
+      ['En düşük fiyat', [1, 2, 0]], ['Son günü yaklaşan', [2, 1, 0]],
+      ['Ders adı (A–Z)', [2, 0, 1]], ['Önerilen', [0, 1, 2]],
+    ]) {
+      await toggle.click();
+      const choice = bar.getByRole('button', { name: option, exact: true });
+      await expect(choice).toBeVisible();
+      const box = await choice.boundingBox();
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      await choice.click();
+      await expect(headings(page)).toHaveText(order.map(i => items[i].courseName));
+      if (option === 'En yeni') {
+        await searchField(page).fill('a');
+        await expect(headings(page)).toHaveText(['Tarih', 'Sanat']);
+        await searchField(page).clear();
+      }
+    }
+    expect(calls).toBe(initialCalls);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const group = bar.locator('.request-priority-filter');
+    expect(await group.evaluate(el => getComputedStyle(el, '::before').transitionDuration)).toBe('0s');
+  });
+}

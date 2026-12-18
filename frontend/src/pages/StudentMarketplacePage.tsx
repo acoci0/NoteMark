@@ -5,7 +5,9 @@ import {
   AlertTriangle,
   FileText,
   CalendarDays,
-  SlidersHorizontal,
+  ArrowUpDown,
+  Check,
+  ChevronDown,
   RotateCcw,
   FileUp,
   ListChecks,
@@ -16,6 +18,7 @@ import {
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -40,6 +43,90 @@ import type {
 } from "../types";
 
 const priceRangeFormat = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 });
+
+const boardSorts = {
+  recommended: "Önerilen",
+  newest: "En yeni",
+  oldest: "En eski",
+  highest: "En yüksek fiyat",
+  lowest: "En düşük fiyat",
+  deadline: "Son günü yaklaşan",
+  course: "Ders adı (A–Z)",
+} as const;
+type BoardSort = keyof typeof boardSorts;
+
+const courseOrder = new Intl.Collator("tr-TR", { sensitivity: "base", numeric: true });
+
+function sortBoard(items: MarketplaceNoteRequest[], order: BoardSort) {
+  if (order === "recommended") return items;
+  const deadline = (item: MarketplaceNoteRequest) =>
+    item.expiresAt ? Date.parse(item.expiresAt) : Number.MAX_SAFE_INTEGER;
+  return [...items].sort((a, b) => {
+    switch (order) {
+      case "newest": return Date.parse(b.createdAt) - Date.parse(a.createdAt);
+      case "oldest": return Date.parse(a.createdAt) - Date.parse(b.createdAt);
+      case "highest": return b.suggestedMaxPrice - a.suggestedMaxPrice;
+      case "lowest": return a.suggestedMinPrice - b.suggestedMinPrice;
+      case "deadline": return deadline(a) - deadline(b);
+      case "course": return courseOrder.compare(a.courseName, b.courseName);
+    }
+  });
+}
+
+function BoardSortPicker({ value, onChange }: {
+  value: BoardSort;
+  onChange: (next: BoardSort) => void;
+}) {
+  const menu = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    function dismiss(event: PointerEvent) {
+      const node = menu.current;
+      if (node?.open && event.target instanceof Node && !node.contains(event.target)) {
+        node.open = false;
+      }
+    }
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, []);
+
+  function close() {
+    const node = menu.current;
+    if (!node) return;
+    node.open = false;
+    node.querySelector("summary")?.focus({ preventScroll: true });
+  }
+
+  return (
+    <details ref={menu} className="board-sort"
+      onBlur={event => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+          event.currentTarget.open = false;
+        }
+      }}
+      onKeyDown={event => {
+        if (event.key === "Escape" && event.currentTarget.open) {
+          event.preventDefault();
+          close();
+        }
+      }}>
+      <summary aria-label={`Sırala: ${boardSorts[value]}`}>
+        <ArrowUpDown size={16} aria-hidden="true" />
+        {boardSorts[value]}
+        <ChevronDown size={16} aria-hidden="true" />
+      </summary>
+      <div className="board-sort-options" role="group" aria-label="Sıralama seçenekleri">
+        {(Object.keys(boardSorts) as BoardSort[]).map(key => (
+          <button type="button" key={key} aria-pressed={key === value}
+            onClick={() => { onChange(key); close(); }}>
+            {boardSorts[key]}
+            {key === value && <Check size={16} aria-hidden="true" />}
+          </button>
+        ))}
+      </div>
+    </details>
+  );
+}
 
 type ApiErrorResponse = {
   message?: string;
@@ -198,6 +285,35 @@ export default function StudentMarketplacePage() {
     }
   }, [student]);
 
+  const [sortOrder, setSortOrder] = useState<BoardSort>("recommended");
+  const grid = useRef<HTMLElement>(null);
+  const positions = useRef(new Map<Element, DOMRect>());
+
+  function changeSort(next: BoardSort) {
+    if (next === sortOrder) return;
+    const list = grid.current;
+    if (list && !list.closest('[data-motion="off"]') &&
+        !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      for (const card of list.children) positions.current.set(card, card.getBoundingClientRect());
+    }
+    setSortOrder(next);
+  }
+
+  useLayoutEffect(() => {
+    const effects: Animation[] = [];
+    positions.current.forEach((before, card) => {
+      if (!card.isConnected) return;
+      const after = card.getBoundingClientRect();
+      const x = before.left - after.left;
+      const y = before.top - after.top;
+      if (x || y) effects.push(card.animate([
+        { translate: `${x}px ${y}px` }, { translate: "0px 0px" },
+      ], { duration: 320, easing: "cubic-bezier(.2,.8,.2,1)" }));
+    });
+    positions.current.clear();
+    return () => effects.forEach(effect => effect.cancel());
+  }, [sortOrder]);
+
   const [priorityFilter, setPriorityFilter] = useState<NoteRequestPriority | "All">("All");
   const [boardSearch, setBoardSearch] = useState("");
   const [boardError, setBoardError] = useState("");
@@ -285,13 +401,14 @@ export default function StudentMarketplacePage() {
 
   const searchQuery = normalizeBoardSearch(boardSearch.trim());
 
-  const displayedRequests = searchQuery
+  const matchingRequests = searchQuery
     ? activeRequests.filter((request) =>
         [request.courseName, request.topic ?? ""].some(
           (value) => normalizeBoardSearch(value).includes(searchQuery)
         )
       )
     : activeRequests;
+  const displayedRequests = sortBoard(matchingRequests, sortOrder);
 
   // NOTMARK_UNIFIED_NOTIFICATIONS_V17
   // 5 sn görünür + 1,4 sn kaybolma.
@@ -648,13 +765,20 @@ export default function StudentMarketplacePage() {
         <h1>Talep Panosu</h1>
         <p>Bölümünüzdeki öğrencilerin açık not taleplerini keşfedin.</p>
 
-        <div className="marketplace-board-toolbar">
-          <span className="marketplace-board-toolbar__label"><SlidersHorizontal size={17} aria-hidden="true" /> Öncelik</span>
+        <div className="marketplace-board-toolbar"
+          onPointerMove={event => {
+            if (event.pointerType !== "mouse") return;
+            const bar = event.currentTarget;
+            const bounds = bar.getBoundingClientRect();
+            bar.style.setProperty("--spot-x", `${event.clientX - bounds.left}px`);
+            bar.style.setProperty("--spot-y", `${event.clientY - bounds.top}px`);
+          }}>
           <div className="request-priority-filter" role="group" aria-label="Talepleri önceliğe göre filtrele">
             {([{ value: "All", label: "Tümü" }, ...[...REQUEST_PRIORITY_OPTIONS].reverse()] as const).map((option) =>
               <button key={option.value} type="button" aria-pressed={priorityFilter === option.value}
                 onClick={() => setPriorityFilter(option.value)}>{option.label}</button>)}
           </div>
+          <BoardSortPicker value={sortOrder} onChange={changeSort} />
           <span className="marketplace-board-toolbar__count" role="status">
             {loading ? "Yükleniyor…" : boardError ? "Pano yüklenemedi" : `Gösterilen talep: ${displayedRequests.length}`}
           </span>
@@ -760,7 +884,7 @@ export default function StudentMarketplacePage() {
           <p>Başka bir ders veya konu adıyla aramayı deneyin.</p>
         </section>
       ) : (
-        <section className="marketplace-grid">
+        <section ref={grid} className="marketplace-grid">
           {displayedRequests.map(
             (request) => (
               <article
