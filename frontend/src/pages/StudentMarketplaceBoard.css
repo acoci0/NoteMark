@@ -1,13 +1,15 @@
-.student-app-shell .marketplace-board-header { margin-bottom: 1rem; }
+.student-app-shell .marketplace-board-header { margin-bottom: 1rem; container: board-header / inline-size; }
+.marketplace-board-header:has(.board-sort[open]) { position: relative; z-index: 3; }
 .marketplace-board-header > h1 { margin: .4rem 0 0; }
-.marketplace-board-header > p { margin-block: .4rem 1.15rem; }
+.student-app-shell .marketplace-board-header > p { margin-block: .4rem 28px; }
 .marketplace-board-toolbar {
   --tint: var(--student-accent-rgb);
+  transition: box-shadow .22s ease, border-color .22s ease;
   position: relative;
   isolation: isolate;
   z-index: 3;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto clamp(14rem, 25vw, 17rem);
   align-items: center;
   gap: .55rem .85rem;
   padding: .5rem .75rem;
@@ -32,7 +34,8 @@
   position: relative;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  flex: 0 1 23rem;
+  width: 100%;
+  max-width: 23rem;
   box-sizing: border-box;
   min-width: 0;
   margin: 0;
@@ -81,12 +84,15 @@
   outline: 2px solid var(--student-accent);
   outline-offset: 2px;
 }
-.marketplace-board-toolbar__count {
-  font-size: .76rem;
-  color: var(--student-muted);
-  font-variant-numeric: tabular-nums;
+.board-result-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
-.board-sort { position: relative; margin-inline-start: auto; max-width: 100%; }
+.board-sort { position: relative; z-index: 1; justify-self: end; max-width: 100%; }
 .board-sort summary, .board-sort-options button {
   display: flex;
   align-items: center;
@@ -124,7 +130,16 @@
 }
 .board-sort-options button { width: 100%; text-align: left; }
 .board-sort-options button[aria-pressed=true] { background: rgba(var(--tint), .17); }
+.marketplace-board-toolbar:focus-within {
+  border-color: rgba(var(--tint), .65);
+  box-shadow: 0 0 0 2px rgba(var(--tint), .12);
+}
 @media (hover: hover) and (pointer: fine) {
+  .marketplace-board-toolbar:hover {
+    border-color: rgba(var(--tint), .78);
+    box-shadow: inset 0 0 12px rgba(var(--tint), .07),
+      0 0 0 1px rgba(var(--tint), .14), 0 0 20px rgba(var(--tint), .22);
+  }
   .marketplace-board-toolbar:hover::before { opacity: 1; }
   .marketplace-board-toolbar :is(button,summary):hover {
     color: var(--student-text);
@@ -133,18 +148,16 @@
   }
 }
 .marketplace-board-toolbar :is(button,summary):active { transform: scale(.97); }
-@media (max-width: 840px) {
-  .marketplace-board-toolbar .request-priority-filter { flex-basis: 100%; }
-  .board-sort { margin-inline-start: 0; }
+@container board-header (max-width: 54rem) {
+  .marketplace-board-toolbar { grid-template-columns: auto minmax(0, 1fr); }
+  .marketplace-board-toolbar .request-priority-filter { grid-column: 1 / -1; max-width: none; }
+  .board-sort { justify-self: stretch; }
   .board-sort-options { right: auto; left: 0; }
-  .marketplace-board-toolbar__count { margin-inline-start: auto; }
 }
-@media (max-width: 480px) {
-  .marketplace-board-toolbar { padding: .45rem; gap: .4rem; }
+@container board-header (max-width: 32rem) {
+  .marketplace-board-toolbar { grid-template-columns: minmax(0, 1fr); padding: .45rem; gap: .4rem; }
   .marketplace-board-toolbar .request-priority-filter button { font-size: .72rem; }
-  .board-sort { width: 100%; }
   .board-sort-options { width: 100%; }
-  .marketplace-board-toolbar__count { margin-inline: auto; }
 }
 @media (max-width: 360px) {
   .marketplace-board-toolbar .request-priority-filter { grid-auto-rows: 1fr; }
@@ -152,6 +165,8 @@
   .marketplace-board-toolbar .request-priority-filter:has(> button:nth-child(3)[aria-pressed=true]) { --col: 0; --row: 100%; }
   .marketplace-board-toolbar .request-priority-filter:has(> button:nth-child(4)[aria-pressed=true]) { --col: 1; --row: 100%; }
 }
+[data-motion=off] .marketplace-board-toolbar,
+[data-motion=off] .marketplace-board-search { transition: none; }
 [data-motion=off] .marketplace-board-toolbar::before { display: none; }
 [data-motion=off] .marketplace-board-toolbar :is(button,summary,svg,.board-sort-options),
 [data-motion=off] .marketplace-board-toolbar .request-priority-filter::before {
@@ -159,6 +174,7 @@
 }
 [data-motion=off] .marketplace-board-toolbar :is(button,summary) { transform: none; }
 @media (prefers-reduced-motion: reduce) {
+  .marketplace-board-toolbar, .marketplace-board-search { transition: none; }
   .marketplace-board-toolbar::before { display: none; }
   .marketplace-board-toolbar :is(button,summary,svg,.board-sort-options),
   .marketplace-board-toolbar .request-priority-filter::before { transition: none; animation: none; }
@@ -220,25 +236,56 @@
   .marketplace-listing__header .marketplace-card__icon { width: 34px; height: 34px; }
 }
 
-/* NOTMARK D2: local marketplace search */
 .marketplace-board-search {
-  display: grid;
-  gap: 8px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
   min-width: 0;
-  margin-top: 16px;
-}
-
-.marketplace-board-search input {
+  height: 44px;
   box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
+  padding: 0 .75rem;
+  border-radius: .8rem;
+  border: 1px solid rgba(var(--tint), .33);
+  background: rgba(var(--tint), .055);
+  transition: box-shadow .18s, border-color .18s;
 }
-
-.marketplace-board-search > button {
-  justify-self: start;
-  max-width: 100%;
-  white-space: normal;
+.marketplace-board-search:has(.board-search-clear) { padding-right: 44px; }
+.marketplace-board-search:focus-within {
+  border-color: var(--student-accent);
+  box-shadow: 0 0 0 3px rgba(var(--tint), .15);
+}
+.marketplace-board-search > svg {
+  flex: none;
+  color: color-mix(in srgb, var(--student-accent) 70%, var(--student-text));
+  pointer-events: none;
+}
+.marketplace-board-search input[type="search"] {
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--student-text);
+  font: inherit;
+  font-size: .85rem;
+  appearance: none;
+}
+.marketplace-board-search input::placeholder { color: var(--student-muted); opacity: 1; }
+.marketplace-board-search input::-webkit-search-cancel-button { display: none; }
+.marketplace-board-search .board-search-clear {
+  position: absolute;
+  right: 0;
+  width: 44px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--student-text);
+}
+@media (pointer: coarse) {
+  .marketplace-board-search input[type="search"] { font-size: 16px; }
 }
 
 /* NOTMARK P2: non-blocking PDF reminder */

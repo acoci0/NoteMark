@@ -8,7 +8,7 @@ import {
   ArrowUpDown,
   Check,
   ChevronDown,
-  RotateCcw,
+  Search,
   FileUp,
   ListChecks,
   Sparkles,
@@ -315,6 +315,7 @@ export default function StudentMarketplacePage() {
   }, [sortOrder]);
 
   const [priorityFilter, setPriorityFilter] = useState<NoteRequestPriority | "All">("All");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [boardSearch, setBoardSearch] = useState("");
   const [boardError, setBoardError] = useState("");
   const [boardRetry, setBoardRetry] = useState(0);
@@ -779,37 +780,34 @@ export default function StudentMarketplacePage() {
                 onClick={() => setPriorityFilter(option.value)}>{option.label}</button>)}
           </div>
           <BoardSortPicker value={sortOrder} onChange={changeSort} />
-          <span className="marketplace-board-toolbar__count" role="status">
-            {loading ? "Yükleniyor…" : boardError ? "Pano yüklenemedi" : `Gösterilen talep: ${displayedRequests.length}`}
-          </span>
-        </div>
-
-        <div className="marketplace-board-search">
-          <label className="note-request-field">
-            <span>Gösterilen taleplerde ara</span>
+          <div className="marketplace-board-search">
+            <Search size={17} aria-hidden="true" />
             <input
+              ref={searchInput}
               type="search"
-              value={boardSearch}
-              onChange={(event) => setBoardSearch(event.target.value)}
-              placeholder="Ders veya konu adı"
-              autoComplete="off"
+              aria-label="Gösterilen taleplerde ara"
               aria-describedby="marketplace-search-help"
+              placeholder="Ders veya konu ara..."
+              autoComplete="off"
+              value={boardSearch}
+              onChange={event => setBoardSearch(event.target.value)}
             />
-          </label>
-          <small id="marketplace-search-help">
-            Yalnızca panoda yüklenen taleplerde arama yapar.
-          </small>
-          {boardSearch && (
-            <button
-              type="button"
-              className="primary-button nm-action nm-action--accent"
-              onClick={() => setBoardSearch("")}
-            >
-              <RotateCcw size={17} aria-hidden="true" />
-              Aramayı temizle
-            </button>
-          )}
+            {boardSearch && (
+              <button type="button" className="board-search-clear nm-action--accent"
+                aria-label="Aramayı temizle"
+                onClick={() => {
+                  setBoardSearch("");
+                  searchInput.current?.focus();
+                }}>
+                <X size={16} aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
+        <span id="marketplace-search-help" hidden>Yalnızca panoda yüklenen taleplerde arama yapar.</span>
+        <span className="board-result-status" role="status" aria-atomic="true">
+          {loading ? "Yükleniyor…" : boardError ? "Pano yüklenemedi" : `Gösterilen talep: ${displayedRequests.length}`}
+        </span>
       </header>
 
       {!loading && boardError && (
