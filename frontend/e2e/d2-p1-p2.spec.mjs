@@ -696,3 +696,24 @@ test('Pano araç çubuğu: hizalama, arama ve tema parıltısı', async ({ page,
   }
   expect(calls()).toBe(before);
 });
+
+test('Pano aramasında simge ve metin aynı yüzeyi kullanır', async ({ page }) => {
+  await openBoard(page);
+  const field = searchField(page);
+  const wrapper = page.locator('.marketplace-board-search');
+  for (const theme of ['dark', 'light']) {
+    await page.locator('.student-app-shell').evaluate((el, name) => el.dataset.theme = name, theme);
+    await field.blur();
+    await expect(field).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await field.fill('tekni');
+    await expect(field).toBeFocused();
+    await expect(headings(page)).toHaveText(['Analiz II']);
+    await expect(field).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(field).toHaveCSS('background-image', 'none');
+    await expect(field).toHaveCSS('box-shadow', 'none');
+    await expect(wrapper).not.toHaveCSS('box-shadow', 'none');
+    await wrapper.getByRole('button', { name: 'Aramayı temizle' }).click();
+    await expect(field).toBeFocused();
+    await expect(headings(page)).toHaveCount(3);
+  }
+});
