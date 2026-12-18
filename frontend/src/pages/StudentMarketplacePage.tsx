@@ -694,7 +694,7 @@ export default function StudentMarketplacePage() {
           <div>
             <h2>Pano yüklenemedi</h2>
             <p>{boardError}</p>
-            <button className="secondary-button" type="button" onClick={() => setBoardRetry((value) => value + 1)}>Tekrar dene</button>
+            <button className="secondary-button nm-action nm-action--accent" type="button" onClick={() => setBoardRetry((value) => value + 1)}>Tekrar dene</button>
           </div>
         </section>
       )}

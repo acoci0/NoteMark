@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   FileText,
   GraduationCap,
   Library,
@@ -456,11 +457,9 @@ export default function StudentNoteRequestPage() {
       </header>
 
       {error && (
-        <div
-          className="note-request-message note-request-message--error"
-          role="alert"
-        >
-          {error}
+        <div className="note-request-message note-request-message--error nm-feedback nm-feedback--error" role="alert">
+          <AlertTriangle size={18} aria-hidden="true" />
+          <span>{error}</span>
         </div>
       )}
 
@@ -535,8 +534,9 @@ export default function StudentNoteRequestPage() {
 
           {approvedVerifications.length ===
           0 ? (
-            <div className="note-request-warning">
+            <div className="note-request-warning nm-feedback" role="status">
               <GraduationCap
+                aria-hidden="true"
                 size={20}
               />
 
@@ -961,7 +961,9 @@ export default function StudentNoteRequestPage() {
         <aside className="note-request-price-card request-price-summary">
           <div aria-live="polite">
             <span>Tahmini fiyat aralığı</span>
-            <strong>{priceRange
+            <strong className={quoteFailed ? "nm-feedback nm-feedback--error request-price-error" : undefined}>
+              {quoteFailed && <AlertTriangle size={18} aria-hidden="true" />}
+              {priceRange
               ? `${priceNumber.format(priceRange.min)}–${priceNumber.format(priceRange.max)} TL`
               : quoteFailed ? "Hesaplanamadı" : "Hesaplanıyor…"}</strong>
           </div>
@@ -970,7 +972,7 @@ export default function StudentNoteRequestPage() {
             {quotedQuestionCount ? ` · ${quotedQuestionCount} soru` : ""} · {priceRange.durationDays} gün
             {priceRange.multiplier > 1 ? ` · %${Math.round((priceRange.multiplier - 1) * 100)} öncelik farkı` : ""}
           </p>}
-          {quoteFailed && <button type="button" className="secondary-button"
+          {quoteFailed && <button type="button" className="secondary-button nm-action nm-action--accent request-price-retry"
             onClick={() => setQuoteRetry((previous) => previous + 1)}>Fiyatı tekrar hesapla</button>}
           <p>Bu bir tahmindir. Talep oluşturmak ücretli değildir. Yayın süresi sunucunun belirlediği kapanışta sona erer.</p>
 
