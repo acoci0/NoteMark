@@ -42088,3 +42088,61 @@ button:focus-visible {
 .note-request-success__actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .85rem; }
 .note-request-success__expiry { color: var(--student-muted); margin: .5rem 0 0; font-size: .84rem; }
 .notmark-pause-expiry-hint { font-size: .75rem; color: var(--student-muted); align-self: center; max-width: 17rem; }
+
+.request-academic-select > span {
+  display: none;
+}
+
+@media (max-width: 480px) {
+  .student-appbar .student-main-nav {
+    flex-wrap: wrap;
+    flex-basis: 100%;
+    margin-inline: 0;
+  }
+
+  .note-request-field > .request-academic-select {
+    display: block;
+    position: relative;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .request-academic-select > span {
+    display: block;
+    padding: 14px 36px 14px 14px;
+    overflow-wrap: anywhere;
+    color: var(--student-text);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.5;
+    border: 1px solid var(--student-muted);
+    border-radius: 12px;
+    background: var(--student-surface-soft);
+  }
+
+  .request-academic-select::after {
+    content: "";
+    position: absolute;
+    top: 45%;
+    right: 16px;
+    width: 7px;
+    height: 7px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+    pointer-events: none;
+  }
+
+  .note-request-panel .note-request-field .request-academic-select select {
+    position: absolute;
+    inset: 0;
+    height: 100% !important;
+    opacity: 0;
+  }
+
+  .request-academic-select:focus-within {
+    outline: 2px solid var(--student-accent);
+    outline-offset: 2px;
+    border-radius: 12px;
+  }
+}
