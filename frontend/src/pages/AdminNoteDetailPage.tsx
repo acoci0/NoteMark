@@ -29,6 +29,8 @@ import {
 } from "axios";
 
 import api from "../api/client";
+import { useAuth } from "../auth/AuthContext";
+import { useAdminPdfAttempt } from "./useAdminPdfAttempt";
 import StatusBadge from "../components/StatusBadge";
 
 import type {
@@ -106,6 +108,11 @@ function DetailRow({
 
 export default function AdminNoteDetailPage() {
   const { id } = useParams();
+  const { admin } = useAuth();
+  return <AdminNoteDetail key={`${admin?.id}:${id}`} id={id} adminId={admin?.id} />;
+}
+
+function AdminNoteDetail({ id, adminId }: { id?: string; adminId?: string }) {
 
   const [
     item,
@@ -176,11 +183,14 @@ export default function AdminNoteDetailPage() {
       null
     );
 
-  const [
-    retryLoading,
-    setRetryLoading,
-  ] =
-    useState(false);
+  const pdf = useAdminPdfAttempt(id, adminId, async () => {
+    try {
+      const { data } = await api.get<AdminNoteDetail>(`/admin/notes/${id}`);
+      setItem(data);
+    } catch {
+      // A failed summary refresh cannot change a verified attempt outcome.
+    }
+  });
 
   const load = async () => {
     if (!id) {
@@ -208,7 +218,9 @@ export default function AdminNoteDetailPage() {
 
   useEffect(() => {
     void load();
-  }, [id]);
+    // The page remounts on account or note changes; only the initial load is needed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const previewPdf = async (
     type:
@@ -332,7 +344,7 @@ export default function AdminNoteDetailPage() {
   };
 
   const closeDecision = () => {
-    if (decisionLoading) {
+    if (decisionLoading || pdf.busy) {
       return;
     }
 
@@ -410,6 +422,24 @@ export default function AdminNoteDetailPage() {
         return;
       }
 
+      if (approve && parsedPrice !== null) {
+        if (pdf.locked || pdf.busy || decisionLoading) return;
+        const sent = await pdf.start({
+          type: "approve",
+          reviewNote: reviewNote.trim() || null,
+          salePrice: parsedPrice,
+        });
+        if (sent) {
+          setDecisionMode(null);
+          setReviewNote("");
+          setSalePrice("");
+          setDecisionError(null);
+        } else {
+          setDecisionError("Onay isteği gönderilmedi. İşlem durumunu kontrol edin.");
+        }
+        return;
+      }
+
       setDecisionLoading(true);
       setDecisionError(null);
 
@@ -459,56 +489,13 @@ export default function AdminNoteDetailPage() {
       }
     };
 
-  const retryPdfGeneration =
-    async () => {
-      if (!item) {
-        return;
-      }
-
-      const isRegeneration =
-        item.status ===
-        "Approved";
-
-      const confirmed =
-        window.confirm(
-          isRegeneration
-            ? "Mevcut PDF korunarak güncel şablonla yeni PDF üretilecek. Devam edilsin mi?"
-            : "PDF üretimi yeniden başlatılsın mı?"
-        );
-
-      if (!confirmed) {
-        return;
-      }
-
-      setRetryLoading(true);
-
-      try {
-        await api.post(
-          `/admin/notes/${item.id}/retry-pdf-generation`
-        );
-
-        await load();
-      } catch (error) {
-        let message =
-          "PDF üretim isteği başlatılamadı.";
-
-        if (
-          isAxiosError<{
-            message?: string;
-          }>(error)
-        ) {
-          message =
-            error.response
-              ?.data
-              ?.message ??
-            message;
-        }
-
-        alert(message);
-      } finally {
-        setRetryLoading(false);
-      }
-    };
+  const retryPdfGeneration = async () => {
+    if (!item || pdf.locked || pdf.busy) return;
+    if (!window.confirm(item.status === "Approved"
+      ? "Mevcut PDF korunarak güncel şablonla yeni PDF üretilecek. Devam edilsin mi?"
+      : "PDF üretimi yeniden başlatılsın mı?")) return;
+    await pdf.start({ type: "retry" });
+  };
 
   if (loading) {
     return (
@@ -1018,17 +1005,28 @@ export default function AdminNoteDetailPage() {
               }
             />
 
+            {/* J2: do not render raw compiler paths, document fragments or URLs. */}
             {item.pdfGenerationError && (
-              <div className="admin-note-pdf-error">
-                <AlertTriangle
-                  size={16}
-                />
-
-                <span>
-                  {
-                    item.pdfGenerationError
-                  }
-                </span>
+              <div className="admin-note-pdf-error" role="alert">
+                <AlertTriangle size={16} aria-hidden="true" />
+                <span>{safePdfGenerationMessage(item.pdfGenerationError)}</span>
+              </div>
+            )}
+            {(pdf.feedback || pdf.locked || item.status === "PdfGeneration" || item.status === "PdfGenerating") && (
+              <div className="admin-note-pdf-feedback" role="status" data-pdf-state={pdf.feedback?.kind ?? "running"}>
+                {pdf.feedback?.approvalConfirmed && <p>Not onaylandı.</p>}
+                <p>{pdf.feedback?.message ?? "PDF hazırlanıyor."}</p>
+                <button type="button" className="secondary-button" disabled={pdf.busy}
+                  onClick={() => void pdf.check()}>
+                  <RefreshCw size={16} aria-hidden="true" />
+                  {pdf.busy ? "Kontrol ediliyor..." : "İşlem durumunu kontrol et"}
+                </button>
+                {pdf.canResend && (
+                  <button type="button" className="secondary-button" disabled={pdf.busy}
+                    onClick={() => void pdf.resend()}>
+                    Aynı isteği yeniden ilet
+                  </button>
+                )}
               </div>
             )}
           </section>
@@ -1061,6 +1059,7 @@ export default function AdminNoteDetailPage() {
                 <button
                   type="button"
                   className="reject-button"
+                  disabled={pdf.locked || pdf.busy}
                   onClick={() =>
                     openDecision(
                       "reject"
@@ -1074,6 +1073,7 @@ export default function AdminNoteDetailPage() {
                 <button
                   type="button"
                   className="approve-button"
+                  disabled={pdf.locked || pdf.busy}
                   onClick={() =>
                     openDecision(
                       "approve"
@@ -1094,13 +1094,11 @@ export default function AdminNoteDetailPage() {
                 onClick={() =>
                   void retryPdfGeneration()
                 }
-                disabled={
-                  retryLoading
-                }
+                disabled={pdf.locked || pdf.busy}
               >
                 <RotateCcw size={17} />
 
-                {retryLoading
+                {pdf.busy
                   ? "Başlatılıyor..."
                   : item.status === "Approved"
                   ? "PDF'i yeniden üret"
@@ -1162,7 +1160,7 @@ export default function AdminNoteDetailPage() {
                   closeDecision
                 }
                 disabled={
-                  decisionLoading
+                  decisionLoading || pdf.busy
                 }
                 aria-label="Kapat"
               >
@@ -1235,7 +1233,7 @@ export default function AdminNoteDetailPage() {
                         )
                       }
                       disabled={
-                        decisionLoading
+                        decisionLoading || pdf.busy
                       }
                     />
 
@@ -1278,7 +1276,7 @@ export default function AdminNoteDetailPage() {
                   )
                 }
                 disabled={
-                  decisionLoading
+                  decisionLoading || pdf.busy
                 }
               />
 
@@ -1301,7 +1299,7 @@ export default function AdminNoteDetailPage() {
                   closeDecision
                 }
                 disabled={
-                  decisionLoading
+                  decisionLoading || pdf.busy
                 }
               >
                 Vazgeç
@@ -1319,7 +1317,7 @@ export default function AdminNoteDetailPage() {
                   void submitDecision()
                 }
                 disabled={
-                  decisionLoading
+                  decisionLoading || pdf.busy
                 }
               >
                 {decisionMode ===
@@ -1329,7 +1327,7 @@ export default function AdminNoteDetailPage() {
                   <X size={17} />
                 )}
 
-                {decisionLoading
+                {decisionLoading || pdf.busy
                   ? "İşleniyor..."
                   : decisionMode ===
                     "approve"
@@ -1342,4 +1340,20 @@ export default function AdminNoteDetailPage() {
       )}
     </div>
   );
+}
+
+
+// J2: diagnostic details belong to protected logs, not the visible admin summary.
+function safePdfGenerationMessage(raw: string): string {
+  const text = raw.toLocaleLowerCase("tr-TR");
+  if (/timeout|timed out|zaman aşımı|queue|kuyruk|busy|rate limit|429/.test(text)) {
+    return "PDF üretim hizmeti geçici olarak yanıt vermiyor. Durumu yenileyip daha sonra yeniden deneyin.";
+  }
+  if (/storage|blob|file not found|dosya bulunamadı|access denied|403/.test(text)) {
+    return "PDF kaynağına erişilemiyor. Depolama erişimini kontrol edin ve yeniden deneyin.";
+  }
+  if (/latex|tectonic|compile|compiler|derle|invalid pdf|bozuk pdf/.test(text)) {
+    return "PDF oluşturulamadı. Kaynak belgenin biçimini kontrol edip tekrar deneyin.";
+  }
+  return "PDF oluşturulamadı. Ayrıntılar için sunucu kayıtlarını kontrol edin.";
 }

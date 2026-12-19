@@ -8,7 +8,7 @@ public interface INoteDocumentStorage
         CancellationToken cancellationToken);
 
     Task<string> SaveGeneratedAsync(
-        Guid noteSubmissionId,
+        string relativePath,
         Stream content,
         CancellationToken cancellationToken);
 
@@ -25,4 +25,10 @@ internal static class NoteOriginalPath
 {
     public static string ForAttempt(Guid sellerId, Guid requestId, Guid key) =>
         $"original/{sellerId:D}/{requestId:N}/{key:N}.pdf";
+}
+
+internal static class NoteGeneratedPath
+{
+    public static string ForAttempt(Guid submissionId, Guid attemptId) =>
+        $"generated/{submissionId:D}/{attemptId:N}.pdf";
 }

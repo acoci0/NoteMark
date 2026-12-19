@@ -41832,6 +41832,40 @@ button:focus-visible {
   --nm-notice-text: #ff9ba9;
 }
 
+/* Akademik doğrulama ve adım simgeleri seçili vurgu rengini izler. */
+.student-app-shell .note-request-page :is(.note-request-warning, .note-request-step) {
+  --nm-notice-border: color-mix(in srgb, var(--student-accent) 42%, transparent);
+  --nm-notice-bg: linear-gradient(105deg,
+    color-mix(in srgb, var(--student-accent) 13%, var(--student-surface)),
+    var(--student-surface));
+  --nm-notice-text: var(--student-text);
+}
+
+.student-app-shell .note-request-page .note-request-step {
+  background: var(--nm-notice-bg);
+  border-color: var(--nm-notice-border);
+  color: var(--student-text);
+}
+
+.student-app-shell .note-request-page .note-request-warning.nm-feedback > div,
+.student-app-shell .marketplace-board-error.nm-feedback > div {
+  min-width: 0;
+}
+
+.student-app-shell .note-request-warning.nm-feedback p {
+  color: var(--student-text);
+  font-weight: 400;
+}
+
+.student-app-shell .student-purchases-empty > svg {
+  color: var(--student-accent);
+}
+
+.student-app-shell .request-price-summary .request-price-retry {
+  width: 100%;
+  margin-top: 12px;
+}
+
 /* Kompakt ortak bildirim yüzeyi */
 
 .student-app-shell .student-profile-page
@@ -41840,8 +41874,10 @@ button:focus-visible {
 .student-app-shell .marketplace-page
 > .marketplace-success.nm-feedback,
 
-.student-app-shell .marketplace-page
-> .note-request-message.nm-feedback {
+.student-app-shell :is(.marketplace-page, .student-requests-page, .note-request-page, .student-purchases-page)
+> .note-request-message.nm-feedback,
+.student-app-shell .request-price-summary .request-price-error.nm-feedback,
+.student-app-shell .note-request-page .note-request-warning.nm-feedback {
   position: relative;
 
   display: flex;
@@ -41953,8 +41989,10 @@ button:focus-visible {
 .student-app-shell .student-profile-page
 > .student-message.notmark-profile-notice.nm-feedback--error,
 
-.student-app-shell .marketplace-page
-> .note-request-message.nm-feedback--error {
+.student-app-shell :is(.marketplace-page, .student-requests-page, .note-request-page, .student-purchases-page)
+> .note-request-message.nm-feedback--error,
+.student-app-shell .request-price-summary .request-price-error.nm-feedback,
+.student-app-shell .note-request-page .note-request-warning.nm-feedback {
   animation:
     notmark-feedback-v17-in
       .2s ease-out;
@@ -42015,13 +42053,20 @@ button:focus-visible {
   .student-app-shell .marketplace-page
   > .marketplace-success.nm-feedback,
 
-  .student-app-shell .marketplace-page
-  > .note-request-message.nm-feedback {
+  .student-app-shell :is(.marketplace-page, .student-requests-page, .note-request-page, .student-purchases-page)
+  > .note-request-message.nm-feedback,
+  .student-app-shell .request-price-summary .request-price-error.nm-feedback,
+  .student-app-shell .note-request-page .note-request-warning.nm-feedback {
     min-height: 46px;
     padding: 11px 12px;
     gap: 9px;
     font-size: 12px;
   }
+}
+
+.student-app-shell .request-price-summary .request-price-error.nm-feedback {
+  margin: 8px 0 0;
+  flex-wrap: wrap;
 }
 
 /* Hareket azaltma tercihleri */

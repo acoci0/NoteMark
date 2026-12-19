@@ -110,7 +110,7 @@ for (const eligible of [99,100,101]) {
     await setup(page, { board: route => body(route, rows) });
     await page.goto('/student/marketplace');
     await expect(page.locator('article.marketplace-card')).toHaveCount(rows.length);
-    await expect(page.getByText(`Gösterilen talep: ${rows.length}`, { exact: true })).toBeVisible();
+    await expect(page.locator('.board-result-status')).toHaveText(`Gösterilen talep: ${rows.length}`);
     await expect(page.locator('article.marketplace-card').first()).toContainText('D3 QA 1');
     await expect(page.locator('article.marketplace-card').last()).toContainText(`D3 QA ${rows.length}`);
   });
@@ -158,7 +158,7 @@ test('E1: 503 during concurrent board refresh preserves file title and error; no
     const refreshed = page.waitForResponse(r => r.url().includes('/student/note-requests/marketplace') && r.status() === 200);
     releaseBoard();
     await refreshed;
-    await expect(page.getByText('Gösterilen talep: 1', { exact: true })).toBeVisible();
+    await expect(page.locator('.board-result-status')).toHaveText('Gösterilen talep: 1');
     await expect(title).toHaveValue('E1 sentetik başlık');
     await expect.poll(() => file.evaluate(input =>
       Array.from(input.files ?? [], item => item.name)

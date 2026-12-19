@@ -1,8 +1,8 @@
-import { chromium, expect } from '@playwright/test';
+import { chromium, webkit, expect } from '@playwright/test';
 
 const { QA_URL, QA_TOKEN, QA_PDF, QA_TITLE, QA_TOPICS } = process.env;
 const topics = JSON.parse(QA_TOPICS);
-const browser = await chromium.launch();
+const browser = await (process.env.NOTMARK_QA_BROWSER === 'webkit' ? webkit : chromium).launch();
 try {
   const page = await browser.newPage();
   await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1'

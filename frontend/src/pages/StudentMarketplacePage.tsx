@@ -5,7 +5,10 @@ import {
   AlertTriangle,
   FileText,
   CalendarDays,
-  SlidersHorizontal,
+  ArrowUpDown,
+  Check,
+  ChevronDown,
+  Search,
   FileUp,
   ListChecks,
   Sparkles,
@@ -14,6 +17,8 @@ import {
 
 import {
   useEffect,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -28,6 +33,7 @@ import { formatRequestDeadline } from "../utils/formatRequestDeadline";
 import { useStudentAuth } from "../auth/StudentAuthContext";
 import { REQUEST_PRIORITY_OPTIONS, NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
 
+import StudentEmptyAction from "../components/StudentEmptyAction";
 import "./StudentMarketplaceBoard.css";
 
 import type {
@@ -37,6 +43,90 @@ import type {
 } from "../types";
 
 const priceRangeFormat = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 });
+
+const boardSorts = {
+  recommended: "Önerilen",
+  newest: "En yeni",
+  oldest: "En eski",
+  highest: "En yüksek fiyat",
+  lowest: "En düşük fiyat",
+  deadline: "Son günü yaklaşan",
+  course: "Ders adı (A–Z)",
+} as const;
+type BoardSort = keyof typeof boardSorts;
+
+const courseOrder = new Intl.Collator("tr-TR", { sensitivity: "base", numeric: true });
+
+function sortBoard(items: MarketplaceNoteRequest[], order: BoardSort) {
+  if (order === "recommended") return items;
+  const deadline = (item: MarketplaceNoteRequest) =>
+    item.expiresAt ? Date.parse(item.expiresAt) : Number.MAX_SAFE_INTEGER;
+  return [...items].sort((a, b) => {
+    switch (order) {
+      case "newest": return Date.parse(b.createdAt) - Date.parse(a.createdAt);
+      case "oldest": return Date.parse(a.createdAt) - Date.parse(b.createdAt);
+      case "highest": return b.suggestedMaxPrice - a.suggestedMaxPrice;
+      case "lowest": return a.suggestedMinPrice - b.suggestedMinPrice;
+      case "deadline": return deadline(a) - deadline(b);
+      case "course": return courseOrder.compare(a.courseName, b.courseName);
+    }
+  });
+}
+
+function BoardSortPicker({ value, onChange }: {
+  value: BoardSort;
+  onChange: (next: BoardSort) => void;
+}) {
+  const menu = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    function dismiss(event: PointerEvent) {
+      const node = menu.current;
+      if (node?.open && event.target instanceof Node && !node.contains(event.target)) {
+        node.open = false;
+      }
+    }
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, []);
+
+  function close() {
+    const node = menu.current;
+    if (!node) return;
+    node.open = false;
+    node.querySelector("summary")?.focus({ preventScroll: true });
+  }
+
+  return (
+    <details ref={menu} className="board-sort"
+      onBlur={event => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+          event.currentTarget.open = false;
+        }
+      }}
+      onKeyDown={event => {
+        if (event.key === "Escape" && event.currentTarget.open) {
+          event.preventDefault();
+          close();
+        }
+      }}>
+      <summary aria-label={`Sırala: ${boardSorts[value]}`}>
+        <ArrowUpDown size={16} aria-hidden="true" />
+        {boardSorts[value]}
+        <ChevronDown size={16} aria-hidden="true" />
+      </summary>
+      <div className="board-sort-options" role="group" aria-label="Sıralama seçenekleri">
+        {(Object.keys(boardSorts) as BoardSort[]).map(key => (
+          <button type="button" key={key} aria-pressed={key === value}
+            onClick={() => { onChange(key); close(); }}>
+            {boardSorts[key]}
+            {key === value && <Check size={16} aria-hidden="true" />}
+          </button>
+        ))}
+      </div>
+    </details>
+  );
+}
 
 type ApiErrorResponse = {
   message?: string;
@@ -50,6 +140,16 @@ function pendingKey(studentId: string, requestId: string) {
   return `notmark:pdf-attempt:${studentId}:${requestId}`;
 }
 
+function readAttempt(scope: string) {
+  return localStorage.getItem(scope) || sessionStorage.getItem(scope);
+}
+
+function clearAttempt(scope: string, key: string) {
+  for (const storage of [localStorage, sessionStorage]) {
+    if (storage.getItem(scope) === key) storage.removeItem(scope);
+  }
+}
+
 function newAttemptKey() {
   if (crypto.randomUUID) return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -57,6 +157,36 @@ function newAttemptKey() {
   bytes[8] = (bytes[8] & 63) | 128;
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function UploadRequestNote({ text }: { text: string }) {
+  const id = useId();
+  const note = useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflow, setOverflow] = useState(false);
+
+  useEffect(() => {
+    const node = note.current;
+    if (!node || expanded) return;
+    const measure = () => setOverflow(node.scrollHeight > node.clientHeight + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [expanded, text]);
+
+  return (
+    <div className="upload-request-note">
+      <p id={id} ref={note} className="marketplace-listing__note" data-collapsed={!expanded}>
+        <strong>Ek istek</strong>{" "}{text}
+      </p>
+      {(overflow || expanded) && (
+        <button type="button" aria-controls={id} aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Daha az göster" : "Tamamını göster"}
+        </button>
+      )}
+    </div>
+  );
 }
 
 export default function StudentMarketplacePage() {
@@ -112,7 +242,81 @@ export default function StudentMarketplacePage() {
     setSubmitting,
   ] = useState(false);
 
+  const [, setPendingRevision] = useState(0);
+
+  useEffect(() => {
+    const refreshPending = (event: StorageEvent) => {
+      if (event.key?.startsWith("notmark:pdf-attempt:")) {
+        setPendingRevision((value) => value + 1);
+      }
+    };
+    window.addEventListener("storage", refreshPending);
+    return () => window.removeEventListener("storage", refreshPending);
+  }, []);
+
+  const storedAttempt = (requestId: string) =>
+    student
+      ? readAttempt(pendingKey(student.id, requestId))
+      : null;
+
+  useEffect(() => {
+    if (!student || !navigator.locks) return;
+
+    const prefix = `notmark:pdf-attempt:${student.id}:`;
+    const scopes = Object.keys(sessionStorage)
+      .filter((scope) => scope.startsWith(prefix));
+
+    for (const scope of scopes) {
+      void navigator.locks.request(
+        scope, { ifAvailable: true }, (lock) => {
+          if (!lock) return;
+          const legacy = sessionStorage.getItem(scope);
+          const current = localStorage.getItem(scope);
+
+          if (legacy && (!current || current === legacy)) {
+            localStorage.setItem(scope, legacy);
+            sessionStorage.removeItem(scope);
+            setPendingRevision((value) => value + 1);
+          }
+        }
+      ).catch(() => {
+        // Keep the legacy key if migration cannot complete.
+      });
+    }
+  }, [student]);
+
+  const [sortOrder, setSortOrder] = useState<BoardSort>("recommended");
+  const grid = useRef<HTMLElement>(null);
+  const positions = useRef(new Map<Element, DOMRect>());
+
+  function changeSort(next: BoardSort) {
+    if (next === sortOrder) return;
+    const list = grid.current;
+    if (list && !list.closest('[data-motion="off"]') &&
+        !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      for (const card of list.children) positions.current.set(card, card.getBoundingClientRect());
+    }
+    setSortOrder(next);
+  }
+
+  useLayoutEffect(() => {
+    const effects: Animation[] = [];
+    positions.current.forEach((before, card) => {
+      if (!card.isConnected) return;
+      const after = card.getBoundingClientRect();
+      const x = before.left - after.left;
+      const y = before.top - after.top;
+      if (x || y) effects.push(card.animate([
+        { translate: `${x}px ${y}px` }, { translate: "0px 0px" },
+      ], { duration: 320, easing: "cubic-bezier(.2,.8,.2,1)" }));
+    });
+    positions.current.clear();
+    return () => effects.forEach(effect => effect.cancel());
+  }, [sortOrder]);
+
   const [priorityFilter, setPriorityFilter] = useState<NoteRequestPriority | "All">("All");
+  const searchInput = useRef<HTMLInputElement>(null);
+  const [boardSearch, setBoardSearch] = useState("");
   const [boardError, setBoardError] = useState("");
   const [boardRetry, setBoardRetry] = useState(0);
 
@@ -124,6 +328,7 @@ export default function StudentMarketplacePage() {
     setSubmitting(false);
     setPendingAttempt(null);
     setConfirmedRequests(new Map());
+    setBoardSearch("");
     setSelectedRequest(null);
     setTitle("");
     setPdfFile(null);
@@ -192,6 +397,20 @@ export default function StudentMarketplacePage() {
     (priorityFilter === "All" || (request.priority ?? "Normal") === priorityFilter) &&
     (!request.expiresAt || Date.parse(request.expiresAt) > currentTime));
 
+  const normalizeBoardSearch = (value: string) =>
+    value.normalize("NFC").toLocaleLowerCase("tr-TR");
+
+  const searchQuery = normalizeBoardSearch(boardSearch.trim());
+
+  const matchingRequests = searchQuery
+    ? activeRequests.filter((request) =>
+        [request.courseName, request.topic ?? ""].some(
+          (value) => normalizeBoardSearch(value).includes(searchQuery)
+        )
+      )
+    : activeRequests;
+  const displayedRequests = sortBoard(matchingRequests, sortOrder);
+
   // NOTMARK_UNIFIED_NOTIFICATIONS_V17
   // 5 sn görünür + 1,4 sn kaybolma.
   useEffect(() => {
@@ -207,13 +426,16 @@ export default function StudentMarketplacePage() {
   }, [success]);
 
   const openUpload = (request: MarketplaceNoteRequest) => {
-    if (request.hasActiveSubmission || !student || uploadAbortRef.current) return;
-    const key = sessionStorage.getItem(pendingKey(student.id, request.id));
+    if (!student || uploadAbortRef.current) return;
+    const key = readAttempt(pendingKey(student.id, request.id));
+    if (request.hasActiveSubmission && !key) return;
     setPendingAttempt(key);
     setSelectedRequest(request);
     setTitle(`${request.courseName} - ${request.topic}`);
     setPdfFile(null);
-    setError(key ? "Önceki gönderimin sonucu henüz doğrulanmadı." : "");
+    setError(key
+      ? "Önceki gönderimin sonucu henüz doğrulanmadı. Yeniden yüklemeden önce durumu kontrol edin. Gerekirse PDF dosyasını yeniden seçmeniz istenecektir."
+      : "");
     setSuccess("");
   };
 
@@ -242,6 +464,89 @@ export default function StudentMarketplacePage() {
     }
   };
 
+  const pendingOutsideBoard = student
+    ? [...new Set([
+        ...Object.keys(localStorage),
+        ...Object.keys(sessionStorage),
+      ])]
+        .filter((scope) =>
+          scope.startsWith(`notmark:pdf-attempt:${student.id}:`))
+        .flatMap((scope) => {
+          const requestId = scope.slice(
+            `notmark:pdf-attempt:${student.id}:`.length);
+          const visible = activeRequests.some(
+            (request) => request.id === requestId);
+          const keys = [...new Set([
+            localStorage.getItem(scope),
+            sessionStorage.getItem(scope),
+          ].filter((key): key is string => Boolean(key)))];
+
+          return keys
+            .filter((key) => !visible || key !== readAttempt(scope))
+            .map((key) => ({ requestId, key }));
+        })
+    : [];
+
+  const [recoveryMessage, setRecoveryMessage] = useState("");
+
+  useEffect(() => {
+    setRecoveryMessage("");
+  }, [student?.id]);
+
+  const recoverOutsideBoard = async (
+    requestId: string, key: string,
+  ) => {
+    if (!student || uploadAbortRef.current || !navigator.locks) return;
+
+    const scope = pendingKey(student.id, requestId);
+    const action = beginUploadAction();
+
+    try {
+      await navigator.locks.request(
+        scope, { ifAvailable: true }, async (lock) => {
+          if (action.signal.aborted) return;
+
+          if (!lock) {
+            setRecoveryMessage("Gönderim işleniyor. Daha sonra tekrar kontrol edin.");
+            return;
+          }
+
+          if (![localStorage.getItem(scope),
+                sessionStorage.getItem(scope)].includes(key)) {
+            setPendingRevision((value) => value + 1);
+            return;
+          }
+
+          const { data } = await studentApi.get<UploadAttemptStatus>(
+            `/student/note-submissions/attempts/${requestId}/${key}`,
+            { signal: action.signal }
+          );
+
+          if (action.signal.aborted) return;
+
+          if (data.state === "saved" && data.submission?.id &&
+              data.submission.requestId === requestId) {
+            clearAttempt(scope, key);
+            setRecoveryMessage("Bekleyen gönderimin kaydedildiği doğrulandı.");
+          } else if (data.state === "failed") {
+            clearAttempt(scope, key);
+            setRecoveryMessage("Bekleyen gönderimin kaydedilmediği doğrulandı.");
+          } else {
+            setRecoveryMessage("Gönderimin sonucu henüz doğrulanmadı.");
+          }
+
+          setPendingRevision((value) => value + 1);
+        }
+      );
+    } catch {
+      if (!action.signal.aborted) {
+        setRecoveryMessage("Durum doğrulanamadı. Tekrar kontrol edin.");
+      }
+    } finally {
+      finishUploadAction(action);
+    }
+  };
+
   const reconcile = async (
     request: MarketplaceNoteRequest, studentId: string, key: string,
     action: AbortController, close: boolean, failureMessage?: string,
@@ -254,11 +559,13 @@ export default function StudentMarketplacePage() {
         : await studentApi.get<UploadAttemptStatus>(url, config);
       if (action.signal.aborted) return;
       if (data.state === "saved" && data.submission?.id && data.submission.requestId === request.id) {
-        confirmUpload(request, studentId, data.submission);
+        confirmUpload(request, studentId, key, data.submission);
         return;
       }
       if (data.state === "failed") {
-        sessionStorage.removeItem(pendingKey(studentId, request.id));
+        if (readAttempt(pendingKey(studentId, request.id)) === key) {
+          clearAttempt(pendingKey(studentId, request.id), key);
+        }
         setPendingAttempt(null);
         setError(failureMessage || "Önceki deneme kaydedilmedi. Dosyanızla yeniden gönderebilirsiniz.");
         return;
@@ -272,9 +579,12 @@ export default function StudentMarketplacePage() {
   };
 
   const confirmUpload = (
-    request: MarketplaceNoteRequest, studentId: string, submission: StudentNoteSubmissionCreated,
+    request: MarketplaceNoteRequest, studentId: string, key: string,
+    submission: StudentNoteSubmissionCreated,
   ) => {
-    sessionStorage.removeItem(pendingKey(studentId, request.id));
+    if (readAttempt(pendingKey(studentId, request.id)) === key) {
+      clearAttempt(pendingKey(studentId, request.id), key);
+    }
     setPendingAttempt(null);
     setConfirmedRequests((current) => new Map(current).set(request.id, Date.now() + 45_000));
     setSuccess(`${request.courseName} talebi için not gönderildi. Durum: ${submission.status}.`);
@@ -288,7 +598,38 @@ export default function StudentMarketplacePage() {
     if (!selectedRequest || !student || !pendingAttempt || uploadAbortRef.current) return;
     const action = beginUploadAction();
     try {
-      await reconcile(selectedRequest, student.id, pendingAttempt, action, close);
+      if (!navigator.locks) {
+        setError("Güvenli durum kontrolü için güncel bir tarayıcı kullanın.");
+        return;
+      }
+
+      const request = selectedRequest;
+      const studentId = student.id;
+      const key = pendingAttempt;
+      const scope = pendingKey(studentId, request.id);
+
+      await navigator.locks.request(
+        scope,
+        { ifAvailable: true },
+        async (lock) => {
+          if (action.signal.aborted) return;
+
+          if (!lock) {
+            setError("Gönderim başka bir sekmede işleniyor. Durumu daha sonra kontrol edin.");
+            return;
+          }
+
+          const current = readAttempt(scope);
+
+          if (current && current !== key) {
+            setPendingAttempt(current);
+            setError("Bekleyen deneme değişti. Güncel denemenin durumunu kontrol edin.");
+            return;
+          }
+
+          await reconcile(request, studentId, key, action, close);
+        }
+      );
     } finally {
       finishUploadAction(action);
     }
@@ -299,41 +640,119 @@ export default function StudentMarketplacePage() {
     if (!selectedRequest || !student || uploadAbortRef.current || pendingAttempt) return;
     const request = selectedRequest;
     const studentId = student.id;
-    if (sessionStorage.getItem(pendingKey(studentId, request.id))) return;
+    const existingKey = readAttempt(pendingKey(studentId, request.id));
+    if (existingKey) {
+      setPendingAttempt(existingKey);
+      setError("Bekleyen gönderimin sonucu henüz doğrulanmadı. Durumu tekrar kontrol edin.");
+      return;
+    }
     if (!title.trim()) { setError("Not başlığını girin."); return; }
     const fileError = validateUploadPdf(pdfFile);
     if (fileError) { setError(fileError); return; }
     if (!pdfFile) return;
 
-    const key = newAttemptKey();
-    // Persist exactly the opaque key, not the title or document. Closing the
-    // modal or reloading must not allow another POST while the result is unknown.
-    sessionStorage.setItem(pendingKey(studentId, request.id), key);
-    setPendingAttempt(key);
-    setSuccess("");
     const action = beginUploadAction();
+    let key = "";
     try {
-      const form = new FormData();
-      form.append("RequestId", request.id);
-      form.append("Title", title.trim());
-      form.append("Document", pdfFile);
-      const { data } = await studentApi.post<StudentNoteSubmissionCreated>(
-        "/student/note-submissions", form, {
-          signal: action.signal, headers: { "Idempotency-Key": key },
-        },
+      if (!navigator.locks) {
+        setError("Güvenli gönderim için güncel bir tarayıcı kullanın.");
+        return;
+      }
+
+      const scope = pendingKey(studentId, request.id);
+
+      await navigator.locks.request(
+        scope,
+        { ifAvailable: true },
+        async (lock) => {
+          if (action.signal.aborted) return;
+
+          const existing = readAttempt(scope);
+
+          if (existing) {
+            setPendingAttempt(existing);
+            setSuccess("");
+            setError("Bekleyen gönderimin sonucu henüz doğrulanmadı. Durumu tekrar kontrol edin.");
+            return;
+          }
+
+          if (!lock) {
+            setError("Bu talep başka bir sekmede işleniyor. Tekrar göndermeden önce durumu kontrol edin.");
+            return;
+          }
+
+          const { data: latest } =
+            await studentApi.get<MarketplaceNoteRequest[]>(
+              "/student/note-requests/marketplace",
+              { signal: action.signal }
+            );
+
+          if (action.signal.aborted) return;
+
+          const current = latest.find((item) => item.id === request.id);
+
+          if (!current ||
+              (current.expiresAt && Date.parse(current.expiresAt) <= Date.now())) {
+            setError("Bu talep artık gönderime açık değil.");
+            return;
+          }
+
+          if (current.hasActiveSubmission) {
+            setRequests((items) => items.map((item) =>
+              item.id === current.id ? current : item
+            ));
+            setError("Bu talep için mevcut bir gönderiminiz bulunuyor. Yeni PDF yüklenmedi.");
+            return;
+          }
+
+          key = newAttemptKey();
+          localStorage.setItem(scope, key);
+          setPendingAttempt(key);
+          setSuccess("");
+
+          try {
+            const form = new FormData();
+            form.append("RequestId", request.id);
+            form.append("Title", title.trim());
+            form.append("Document", pdfFile);
+
+            const { data } = await studentApi.post<StudentNoteSubmissionCreated>(
+              "/student/note-submissions", form, {
+                timeout: 60_000,
+                signal: action.signal,
+                headers: { "Idempotency-Key": key },
+              },
+            );
+
+            if (action.signal.aborted) return;
+
+            if (data?.id && data.requestId === request.id) {
+              confirmUpload(request, studentId, key, data);
+            } else {
+              await reconcile(request, studentId, key, action, false);
+            }
+          } catch (requestError) {
+            if (action.signal.aborted) return;
+
+            const status = isAxiosError(requestError)
+              ? requestError.response?.status : undefined;
+
+            if (status && [400, 403, 404, 413, 415, 422].includes(status)) {
+              if (readAttempt(scope) === key) {
+                clearAttempt(scope, key);
+              }
+              setPendingAttempt(null);
+              setError(getErrorMessage(requestError,
+                "PDF reddedildi. Dosyanızı kontrol edip yeniden deneyin."));
+            } else {
+              await reconcile(request, studentId, key, action, false);
+            }
+          }
+        }
       );
-      if (action.signal.aborted) return;
-      if (data?.id && data.requestId === request.id) confirmUpload(request, studentId, data);
-      else await reconcile(request, studentId, key, action, false);
-    } catch (requestError) {
-      if (action.signal.aborted) return;
-      const status = isAxiosError(requestError) ? requestError.response?.status : undefined;
-      if (status && [400, 403, 404, 413, 415, 422].includes(status)) {
-        sessionStorage.removeItem(pendingKey(studentId, request.id));
-        setPendingAttempt(null);
-        setError(getErrorMessage(requestError, "PDF reddedildi. Dosyanızı kontrol edip yeniden deneyin."));
-      } else {
-        await reconcile(request, studentId, key, action, false);
+    } catch {
+      if (!action.signal.aborted) {
+        setError("Güvenli gönderim başlatılamadı. Durumu kontrol edip tekrar deneyin.");
       }
     } finally {
       finishUploadAction(action);
@@ -347,17 +766,48 @@ export default function StudentMarketplacePage() {
         <h1>Talep Panosu</h1>
         <p>Bölümünüzdeki öğrencilerin açık not taleplerini keşfedin.</p>
 
-        <div className="marketplace-board-toolbar">
-          <span className="marketplace-board-toolbar__label"><SlidersHorizontal size={17} aria-hidden="true" /> Öncelik</span>
+        <div className="marketplace-board-toolbar"
+          onPointerMove={event => {
+            if (event.pointerType !== "mouse") return;
+            const bar = event.currentTarget;
+            const bounds = bar.getBoundingClientRect();
+            bar.style.setProperty("--spot-x", `${event.clientX - bounds.left}px`);
+            bar.style.setProperty("--spot-y", `${event.clientY - bounds.top}px`);
+          }}>
           <div className="request-priority-filter" role="group" aria-label="Talepleri önceliğe göre filtrele">
             {([{ value: "All", label: "Tümü" }, ...[...REQUEST_PRIORITY_OPTIONS].reverse()] as const).map((option) =>
               <button key={option.value} type="button" aria-pressed={priorityFilter === option.value}
                 onClick={() => setPriorityFilter(option.value)}>{option.label}</button>)}
           </div>
-          <span className="marketplace-board-toolbar__count" role="status">
-            {loading ? "Yükleniyor…" : boardError ? "Pano yüklenemedi" : `Gösterilen talep: ${activeRequests.length}`}
-          </span>
+          <BoardSortPicker value={sortOrder} onChange={changeSort} />
+          <div className="marketplace-board-search">
+            <Search size={17} aria-hidden="true" />
+            <input
+              ref={searchInput}
+              type="search"
+              aria-label="Gösterilen taleplerde ara"
+              aria-describedby="marketplace-search-help"
+              placeholder="Ders veya konu ara..."
+              autoComplete="off"
+              value={boardSearch}
+              onChange={event => setBoardSearch(event.target.value)}
+            />
+            {boardSearch && (
+              <button type="button" className="board-search-clear nm-action--accent"
+                aria-label="Aramayı temizle"
+                onClick={() => {
+                  setBoardSearch("");
+                  searchInput.current?.focus();
+                }}>
+                <X size={16} aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
+        <span id="marketplace-search-help" hidden>Yalnızca panoda yüklenen taleplerde arama yapar.</span>
+        <span className="board-result-status" role="status" aria-atomic="true">
+          {loading ? "Yükleniyor…" : boardError ? "Pano yüklenemedi" : `Gösterilen talep: ${displayedRequests.length}`}
+        </span>
       </header>
 
       {!loading && boardError && (
@@ -366,10 +816,30 @@ export default function StudentMarketplacePage() {
           <div>
             <h2>Pano yüklenemedi</h2>
             <p>{boardError}</p>
-            <button className="secondary-button" type="button" onClick={() => setBoardRetry((value) => value + 1)}>Tekrar dene</button>
+            <button className="secondary-button nm-action nm-action--accent" type="button" onClick={() => setBoardRetry((value) => value + 1)}>Tekrar dene</button>
           </div>
         </section>
       )}
+
+      {pendingOutsideBoard.length > 0 && (
+        <section className="marketplace-board-error">
+          <h2>Bekleyen PDF gönderimleri</h2>
+          <p>Panoda görünmeyen veya eski gönderim denemelerinizi kontrol edin.</p>
+          {pendingOutsideBoard.map(({ requestId, key }, index) => (
+            <button
+              key={`${requestId}:${key}`}
+              type="button"
+              className="secondary-button"
+              disabled={submitting || Boolean(selectedRequest)}
+              onClick={() => void recoverOutsideBoard(requestId, key)}
+            >
+              Bekleyen gönderim {index + 1}: Durumu tekrar kontrol et
+            </button>
+          ))}
+        </section>
+      )}
+
+      {recoveryMessage && <p role="status">{recoveryMessage}</p>}
 
       {success && (
         <div
@@ -400,12 +870,20 @@ export default function StudentMarketplacePage() {
             görünecek.
           </p>
           {priorityFilter !== "All" && (
-            <button type="button" className="secondary-button" onClick={() => setPriorityFilter("All")}>Filtreleri temizle</button>
+            <StudentEmptyAction onClick={() => setPriorityFilter("All")}>
+              Filtreleri temizle
+            </StudentEmptyAction>
           )}
         </section>
+      ) : displayedRequests.length === 0 ? (
+        <section className="marketplace-empty" role="status">
+          <LayoutGrid size={30} aria-hidden="true" />
+          <h2>Gösterilen kartlarda eşleşme yok</h2>
+          <p>Başka bir ders veya konu adıyla aramayı deneyin.</p>
+        </section>
       ) : (
-        <section className="marketplace-grid">
-          {activeRequests.map(
+        <section ref={grid} className="marketplace-grid">
+          {displayedRequests.map(
             (request) => (
               <article
                 className={`marketplace-card${request.spotlightUntil && Date.parse(request.spotlightUntil) > currentTime
@@ -451,7 +929,15 @@ export default function StudentMarketplacePage() {
                     <span>Tahmini fiyat</span>
                     <strong>{priceRangeFormat.format(request.suggestedMinPrice)}–{priceRangeFormat.format(request.suggestedMaxPrice)} TL</strong>
                   </div>
-                  {request.hasActiveSubmission ? (
+                  {storedAttempt(request.id) ? (
+                    <button
+                      className="secondary-button marketplace-submit-button"
+                      type="button"
+                      onClick={() => openUpload(request)}
+                    >
+                      Bekleyen gönderimin durumunu kontrol et
+                    </button>
+                  ) : request.hasActiveSubmission ? (
                     <span className="marketplace-listing__submitted"><CheckCircle2 size={16} aria-hidden="true" /> Not gönderildi</span>
                   ) : (
                     <button className="primary-button marketplace-submit-button nm-action nm-action--accent"
@@ -523,8 +1009,8 @@ export default function StudentMarketplacePage() {
                 </strong>
               </div>
 
-              {selectedRequest
-                .questionCount && (
+              {selectedRequest.contentType === "StudyQuestions" &&
+                selectedRequest.questionCount != null && (
                 <div>
                   <span>
                     Soru sayısı
@@ -559,6 +1045,10 @@ export default function StudentMarketplacePage() {
               </div>
             </div>
 
+            {selectedRequest.additionalNotes?.trim() && (
+              <UploadRequestNote key={selectedRequest.id} text={selectedRequest.additionalNotes.trim()} />
+            )}
+
             <label className="note-request-field">
               <span>
                 Not başlığı
@@ -580,6 +1070,18 @@ export default function StudentMarketplacePage() {
                 required
               />
             </label>
+
+            <aside
+              className="marketplace-upload-checklist"
+              aria-label="PDF yükleme öncesi kontrol"
+            >
+              <strong>PDF yüklemeden önce kontrol edin</strong>
+              <ul>
+                <li>Ders ve konu/tarih taleple eşleşiyor mu?</li>
+                <li>Sayfalar okunuyor mu?</li>
+                <li>İlgisiz kişisel bilgi var mı?</li>
+              </ul>
+            </aside>
 
             <label className="marketplace-file-field">
               <span>

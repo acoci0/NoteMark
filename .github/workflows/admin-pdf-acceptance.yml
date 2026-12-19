@@ -1,0 +1,75 @@
+name: NotMark Admin PDF Acceptance
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  admin-pdf:
+    if: github.head_ref == 'fix/admin-pdf-attempts-20261216-145107' || github.head_ref == 'fix/pdf-obs-01'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: notmark_regression
+          POSTGRES_PASSWORD: notmark-ci-local-only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d notmark_regression"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build and migration consistency
+        run: |
+          dotnet build backend/NotMarket.Api -c Release
+          dotnet tool install dotnet-ef --tool-path "$RUNNER_TEMP/ef" --version 10.0.10
+          "$RUNNER_TEMP/ef/dotnet-ef" migrations has-pending-model-changes --project backend/NotMarket.Api --configuration Release --no-build
+
+      - name: PostgreSQL client
+        run: |
+          command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+
+      - name: Admin PDF acceptance and backend regression
+        env:
+          NOTMARK_QA_ADMIN_PDF: '1'
+          NOTMARK_QA_PDF_OBS: ${{ github.head_ref == 'fix/pdf-obs-01' && '1' || '0' }}
+          NOTMARK_QA_DB_PORT: '55432'
+          PdfAttemptLease__Seconds: '6'
+        run: |
+          set -o pipefail
+          python3 -u tests/smoke_pilot.py | tee admin-pdf-acceptance.log
+          for CASE in 01 02 03 04 05 06 07 08 09 10 11; do
+            grep -F "PASS AD-PDF-$CASE:" admin-pdf-acceptance.log
+          done
+
+          if [ "$NOTMARK_QA_PDF_OBS" = "1" ]; then
+            for CASE in 01 02 03 04 05 06 07 08 09 10; do
+              grep -F "PASS PDF-OBS-$CASE:" admin-pdf-acceptance.log
+            done
+            echo "PDF OBS CI ACCEPTANCE: PASS"
+          fi
+
+      - name: Upload acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: admin-pdf-acceptance
+          path: admin-pdf-acceptance.log

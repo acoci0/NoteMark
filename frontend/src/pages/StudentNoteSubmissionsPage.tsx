@@ -151,7 +151,7 @@ export default function StudentNoteSubmissionsPage() {
               Gönderdiğim Notlar
             </h1>
 
-            {!loading && (
+            {!loading && (!error || submissions.length > 0) && (
               <span className="note-submissions-count">
                 {submissions.length} gönderim
               </span>
@@ -168,12 +168,13 @@ export default function StudentNoteSubmissionsPage() {
       </header>
 
       {error && (
-        <div className="note-request-message note-request-message--error">
-          {error}
+        <div className="note-request-message note-request-message--error nm-feedback nm-feedback--error" role="alert">
+          <AlertTriangle size={18} aria-hidden="true" />
+          <span>{error}</span>
         </div>
       )}
 
-      {submissions.length === 0 ? (
+      {submissions.length === 0 ? error ? null : (
         <section className="student-requests-empty note-submissions-empty">
           <FileText
             size={30}

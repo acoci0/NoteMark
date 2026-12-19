@@ -384,6 +384,9 @@ builder.Services.AddSingleton<
  * yeni DbContext kullanabilmek için scoped
  * olarak kaydedilir.
  */
+builder.Services.AddScoped<AdminPdfAttemptService>();
+builder.Services.AddScoped<PdfAttemptLease>();
+
 builder.Services.AddScoped<
     INotePdfGenerationOrchestrator,
     NotePdfGenerationOrchestrator>();

@@ -39,6 +39,10 @@ review_started = threading.Event()
 release_review = threading.Event()
 stall_review = threading.Event()
 review_calls = []
+pdf_obs_mode = None
+pdf_obs_calls = []
+pdf_obs_secret = "NOTMARK_SYNTHETIC_PRIVATE_OBS_91742"
+
 review_calls_lock = threading.Lock()
 
 def review_call_count():
@@ -64,6 +68,54 @@ class Stub(BaseHTTPRequestHandler):
             if stall_review.is_set():
                 review_started.set()
                 release_review.wait(30)
+        if kind == 'note_document' and pdf_obs_mode is not None:
+            mode = pdf_obs_mode
+            pdf_obs_calls.append(mode)
+
+            if mode == "invalid_json":
+                status = 200
+                raw = b'{"output":'
+            elif mode == "response_error":
+                status = 200
+                raw = json.dumps({
+                    "error": {"message": pdf_obs_secret}
+                }).encode()
+            elif mode == "refusal":
+                status = 200
+                raw = json.dumps({
+                    "output": [{
+                        "type": "message",
+                        "content": [{
+                            "type": "refusal",
+                            "refusal": pdf_obs_secret
+                        }]
+                    }]
+                }).encode()
+            elif mode == "incomplete":
+                status = 200
+                raw = json.dumps({
+                    "status": "incomplete",
+                    "output": [],
+                    "incomplete_details": {
+                        "reason": pdf_obs_secret
+                    }
+                }).encode()
+            else:
+                status = int(mode)
+                raw = json.dumps({
+                    "error": {"message": pdf_obs_secret}
+                }).encode()
+
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            try:
+                self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+
         if kind == 'note_document':
             blocks = [
                 dict(type='paragraph', heading=None, text='Işık, çığ, öğüt, Şule, ıslak ve ölçüm.', latex=None, items=[]),
@@ -99,7 +151,7 @@ def lookup(kind, search, **kwargs):
     return records[0]['id']
 
 def run():
-    global base
+    global base, pdf_obs_mode
     root=Path(__file__).resolve().parents[1]
     api_source=root/'backend'/'NotMarket.Api'
     assembly=api_source/'bin'/'Release'/'net10.0'/'NotMarket.Api.dll'
@@ -126,12 +178,14 @@ def run():
         fixture_mode = not compiler
         fail_marker = Path(work)/"fail-pdf"
         single_page_marker = Path(work)/"single-page-pdf"
+        pause_marker = Path(work)/"pause-pdf"
         if fixture_mode:
             # CI uses a deterministic fixture; locally the same test can run
             # against an installed Tectonic by setting NOTMARK_QA_TECTONIC.
             fixture = Path(work)/'tectonic-fixture'
-            fixture.write_text(f"#!{sys.executable}\nimport pathlib, sys\n"
-                               f"if pathlib.Path({str(fail_marker)!r}).exists(): sys.exit(1)\n"
+            fixture.write_text(f"#!{sys.executable}\nimport pathlib, sys, time\n"
+                               f"while pathlib.Path({str(pause_marker)!r}).exists(): time.sleep(0.1)\n"
+                              f"if pathlib.Path({str(fail_marker)!r}).exists(): sys.exit(1)\n"
                                f"content = {pdf('compiler-output',1)!r} if pathlib.Path({str(single_page_marker)!r}).exists() else {pdf('compiler-output',3)!r}\n"
                                f"pathlib.Path(sys.argv[-1]).with_suffix('.pdf').write_bytes(content)\n")
             fixture.chmod(0o700)
@@ -1078,7 +1132,7 @@ def run():
             detail=submit+'/'+note['id']
             assert api(detail,token=seller)['status']=='AiReview'
             api(detail,token=buyer,ok=(404,))
-            preview_path=ready_path+'/'+note['id']+'/preview'
+            preview_path=ready_path+'/'+note['id']+'/preview-metadata'
             assert progress()['stage']=='Reviewing' and updates()==['Uploaded']
             assert updates(seller)==[]
             api(preview_path,token=buyer,ok=(404,))
@@ -1118,8 +1172,35 @@ def run():
                 FROM "NoteSubmissions" WHERE "Id"=:'id'::uuid""",id=note['id'])=='true'
             print('PASS: abrupt worker loss; surviving peer recovered once and saved one review')
             if fixture_mode: fail_marker.touch()
-            api('/api/admin/notes/'+note['id']+'/decision',
-                dict(approve=True,reviewNote='QA',salePrice=rq['suggestedMinPrice']),admin)
+            decision_route = '/api/admin/notes/'+note['id']+'/decision'
+            decision_data = dict(approve=True,reviewNote='QA',salePrice=rq['suggestedMinPrice'])
+            decision_test = os.environ.get("NOTMARK_QA_ADMIN_PDF") == "1"
+            approval_key = str(uuid.uuid4())
+            approval_headers = {'Idempotency-Key': approval_key} if decision_test else None
+            first_approval = api(decision_route, decision_data, admin, headers=approval_headers)
+            if decision_test:
+                assert first_approval['approvalStatus'] == 'approved'
+                attempt_path = decision_route.rsplit('/',1)[0]+'/pdf-generation-attempts/'
+                seen = api(attempt_path+approval_key, token=admin)
+                assert seen['attemptId'] == first_approval['attemptId']
+                assert seen['approvalStatus'] == 'approved'
+                assert seen['safeReplaySupported'] is True
+                unseen = api(attempt_path+str(uuid.uuid4()), token=admin)
+                assert unseen['attemptStatus'] == 'unknown' and unseen['safeReplaySupported'] is True
+                replay = api(decision_route, decision_data, admin, headers=approval_headers)
+                assert replay['attemptId'] == seen['attemptId'] and replay['approvalStatus'] == 'approved'
+                mismatch = api(decision_route, dict(decision_data, reviewNote='Different synthetic input'),
+                    admin, headers=approval_headers, ok=(409,))
+                assert mismatch['errorCode'] == 'idempotency_payload_mismatch'
+                wrong_operation = api(decision_route.rsplit('/',1)[0]+'/retry-pdf-generation', {},
+                    admin, headers=approval_headers, ok=(409,))
+                assert wrong_operation['errorCode'] == 'idempotency_payload_mismatch'
+                assert sql('SELECT count(*) FROM "AuditLogs" WHERE "Action"=\'NOTE_PDF_GENERATION_REQUESTED\' '
+                    'AND "EntityId"=:\'id\'', id=note['id']) == '1'
+                assert sql('SELECT count(*) FROM "NotePdfGenerationAttempts" WHERE '
+                    '"SubmissionId"=:\'id\'::uuid AND "IdempotencyKey"=:\'key\'::uuid',
+                    id=note['id'], key=approval_key) == '1'
+                print('PASS AD-PDF-10: first approval tied to client key with one attempt and one audit event')
             if fixture_mode:
                 wait_for(lambda: api(detail,token=seller)['status']=='PdfGenerationFailed','Expected compiler failure')
                 assert progress()['stage']=='WaitingForReplacement' and updates()==['Uploaded']
@@ -1139,6 +1220,750 @@ def run():
             assert ready[0]['topic']==rq['topic'] and 'generatedPdfBlobPath' not in ready[0]
             api(preview_path,token=seller,ok=(404,))
             api(preview_path,ok=(401,))
+
+            # ADMIN_PDF_ATTEMPT_ACCEPTANCE
+            if os.environ.get("NOTMARK_QA_ADMIN_PDF") == "1":
+                from concurrent.futures import ThreadPoolExecutor
+
+                admin_path = '/api/admin/notes/' + note['id']
+                retry_path = admin_path + '/retry-pdf-generation'
+                attempt_path = admin_path + '/pdf-generation-attempts/'
+
+                def attempt_state(key, origin=None):
+                    return api(
+                        attempt_path + key,
+                        token=admin,
+                        origin=origin)
+
+                def retry(key, origin=None, ok=(200,202)):
+                    return api(
+                        retry_path, {}, admin,
+                        headers={'Idempotency-Key': key},
+                        origin=origin, ok=ok)
+
+                # PDF_OBS_ACCEPTANCE_V1
+                obs_enabled = os.environ.get("NOTMARK_QA_PDF_OBS") == "1"
+
+                def obs_lines(attempt_id):
+                    return [
+                        line
+                        for logfile in Path(work).glob("api-*.log")
+                        for line in logfile.read_text(errors="replace").splitlines()
+                        if str(attempt_id) in line
+                    ]
+
+                def obs_expect(attempt_id, *fields):
+                    wait_for(
+                        lambda: any(
+                            all(field in line for field in fields)
+                            for line in obs_lines(attempt_id)
+                        ),
+                        "Missing PDF telemetry: " + ", ".join(fields),
+                        seconds=30
+                    )
+
+                def obs_success(attempt_id):
+                    for stage in (
+                        "PDF_COMPILATION",
+                        "PUBLICATION_STAGING",
+                        "STORAGE_UPLOAD",
+                        "PUBLICATION_DATABASE"
+                    ):
+                        obs_expect(
+                            attempt_id,
+                            "PDF stage completed.",
+                            "Stage: " + stage + ",",
+                            "DurationMs:"
+                        )
+
+                    obs_expect(
+                        attempt_id,
+                        "PDF generation ended.",
+                        "FinalStage: COMPLETED",
+                        "TotalDurationMs:"
+                    )
+
+                    obs_expect(
+                        attempt_id,
+                        "PDF attempt number.",
+                        "AttemptNumber:"
+                    )
+
+                    for line in obs_lines(attempt_id):
+                        for value in re.findall(
+                            r"(?:TotalDurationMs|DurationMs):\s*(-?\d+)",
+                            line
+                        ):
+                            assert int(value) >= 0, line
+
+                def execution_count():
+                    return int(sql("""
+                        SELECT "PdfGenerationAttemptCount"
+                        FROM "NoteSubmissions"
+                        WHERE "Id"=:'id'::uuid
+                    """, id=note['id']))
+
+                def key_count(key):
+                    return int(sql("""
+                        SELECT count(*)
+                        FROM "NotePdfGenerationAttempts"
+                        WHERE "SubmissionId"=:'id'::uuid
+                          AND "IdempotencyKey"=:'key'::uuid
+                    """, id=note['id'], key=key))
+
+                key = str(uuid.uuid4())
+                before = execution_count()
+
+                assert attempt_state(key)['attemptStatus'] == 'unknown'
+                assert key_count(key) == 0
+
+                assert sql("""SELECT count(*) FROM pg_class
+                    WHERE relname IN ('NotePdfGenerationAttempts','NotePdfPublications')
+                      AND relrowsecurity AND relnamespace='public'::regnamespace""") == '2'
+                print('PASS AD-PDF-01: unknown query creates no job')
+
+                first = retry(key)
+                attempt_id = first['attemptId']
+
+                wait_for(
+                    lambda: attempt_state(key)['attemptStatus']
+                        == 'completed',
+                    'Admin PDF attempt did not complete',
+                    seconds=60)
+
+                completed = attempt_state(key)
+
+                assert completed['attemptId'] == attempt_id
+                assert key_count(key) == 1
+                assert execution_count() == before + 1
+
+                print('PASS AD-PDF-02: completion between queries',
+                      'attemptId=', attempt_id, 'jobs=1')
+
+                if obs_enabled:
+                    obs_success(attempt_id)
+                    print("PASS PDF-OBS-01: successful stage telemetry")
+
+                # PDF_OBS_ACCEPTANCE_V2
+                if obs_enabled:
+                    metadata = sql("""
+                        SELECT concat_ws('|',
+                            "PdfGenerationModelName",
+                            "PdfConversionPromptVersion",
+                            "PdfTemplateVersion",
+                            "PdfCompilerName")
+                        FROM "NoteSubmissions"
+                        WHERE "Id"=:'id'::uuid
+                    """, id=note["id"]).split("|")
+
+                    assert len(metadata) == 4 and all(metadata)
+
+                    model, prompt, template, compiler_name = metadata
+
+                    obs_expect(
+                        attempt_id,
+                        "PDF generation metadata.",
+                        "Model: " + model + ",",
+                        "PromptVersion: " + prompt + ",",
+                        "TemplateVersion: " + template
+                    )
+
+                    obs_expect(
+                        attempt_id,
+                        "PDF compiler completed.",
+                        "Compiler: " + compiler_name + ",",
+                        "Bytes:"
+                    )
+
+                    obs_expect(
+                        attempt_id,
+                        "PDF cache status.",
+                        "ConversionCacheHit: True",
+                        "LatexCacheHit: True"
+                    )
+
+                    print("PASS PDF-OBS-10: persisted metadata and cache telemetry")
+
+                replay = retry(key)
+
+                assert replay['attemptId'] == attempt_id
+                assert key_count(key) == 1
+                assert execution_count() == before + 1
+
+                print('PASS AD-PDF-03: completed key replay',
+                      'attemptId=', attempt_id, 'jobs=1')
+
+                with socket.socket() as binding:
+                    binding.bind(('127.0.0.1', 0))
+                    second_origin = (
+                        f'http://127.0.0.1:{binding.getsockname()[1]}'
+                    )
+
+                second_worker = start(second_origin)
+
+                concurrent_key = str(uuid.uuid4())
+                before = execution_count()
+                barrier = threading.Barrier(2)
+
+                def concurrent_retry(origin):
+                    barrier.wait(timeout=10)
+                    return retry(concurrent_key, origin)
+
+                try:
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        a = pool.submit(concurrent_retry, base)
+                        b = pool.submit(concurrent_retry, second_origin)
+                        left = a.result(timeout=30)
+                        right = b.result(timeout=30)
+
+                    assert left['attemptId'] == right['attemptId']
+
+                    wait_for(
+                        lambda: attempt_state(concurrent_key)
+                            ['attemptStatus'] == 'completed',
+                        'Concurrent attempt did not complete',
+                        seconds=60)
+
+                    assert key_count(concurrent_key) == 1
+                    assert execution_count() == before + 1
+
+                    print('PASS AD-PDF-04: two API instances, same key',
+                          'attemptId=', left['attemptId'], 'jobs=1')
+                finally:
+                    second_worker.terminate()
+                    second_worker.wait(timeout=15)
+
+                print('ADMIN PDF INITIAL ACCEPTANCE: 4/4 PASSED')
+                if fixture_mode:
+                    old_path = sql("""
+                        SELECT "GeneratedPdfBlobPath"
+                        FROM "NoteSubmissions"
+                        WHERE "Id"=:'id'::uuid
+                    """, id=note['id'])
+
+                    assert old_path
+                    old_file = app/"App_Data"/"notes"/old_path
+                    assert old_file.is_file()
+                    old_bytes = old_file.read_bytes()
+
+                    failed_key = str(uuid.uuid4())
+                    before = execution_count()
+
+                    fail_marker.touch()
+                    try:
+                        failed_attempt = retry(failed_key)
+
+                        wait_for(
+                            lambda: attempt_state(failed_key)
+                                ['attemptStatus'] == 'failed',
+                            'Expected PDF generation failure',
+                            seconds=60)
+
+                        failed_state = attempt_state(failed_key)
+
+                        assert failed_state['attemptId'] == (
+                            failed_attempt['attemptId'])
+                        assert execution_count() == before + 1
+                        assert key_count(failed_key) == 1
+
+                        if obs_enabled:
+                            obs_expect(
+                                failed_attempt["attemptId"],
+                                "PDF generation stage failed.",
+                                "Stage: PDF_COMPILATION,",
+                                "ErrorCode: PDF_COMPILATION_FAILED",
+                                "DurationMs:"
+                            )
+
+                            obs_expect(
+                                failed_attempt["attemptId"],
+                                "PDF generation ended.",
+                                "FinalStage: PDF_COMPILATION",
+                                "TotalDurationMs:"
+                            )
+
+                            print("PASS PDF-OBS-05: compiler failure telemetry")
+
+                        current_path = sql("""
+                            SELECT "GeneratedPdfBlobPath"
+                            FROM "NoteSubmissions"
+                            WHERE "Id"=:'id'::uuid
+                        """, id=note['id'])
+
+                        assert current_path == old_path
+                        assert old_file.is_file()
+                        assert old_file.read_bytes() == old_bytes
+
+                        print(
+                            'PASS AD-PDF-05: failed generation preserves old PDF',
+                            'attemptId=', failed_attempt['attemptId'],
+                            'jobs=1')
+                    finally:
+                        fail_marker.unlink(missing_ok=True)
+
+                    recovery_key = str(uuid.uuid4())
+                    retry(recovery_key)
+
+                    wait_for(
+                        lambda: attempt_state(recovery_key)
+                            ['attemptStatus'] == 'completed',
+                        'Recovery generation did not complete',
+                        seconds=60)
+
+                    if obs_enabled:
+                        recovery_state = attempt_state(recovery_key)
+                        obs_success(recovery_state["attemptId"])
+                        print("PASS PDF-OBS-07: successful retry telemetry")
+
+
+                assert fixture_mode
+                second_worker = start(second_origin)
+                before = execution_count()
+                keys = [str(uuid.uuid4()), str(uuid.uuid4())]
+                barrier = threading.Barrier(2)
+
+                def distinct_retry(key, origin):
+                    barrier.wait(timeout=10)
+                    return retry(key, origin, ok=(202,409))
+
+                pause_marker.touch()
+                try:
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        a = pool.submit(distinct_retry, keys[0], base)
+                        b = pool.submit(distinct_retry, keys[1], second_origin)
+                        responses = [a.result(timeout=30),
+                                     b.result(timeout=30)]
+
+                    accepted = [r for r in responses
+                                if r['attemptStatus'] in ('queued', 'running')]
+                    rejected = [r for r in responses
+                                if r['attemptStatus'] == 'failed']
+
+                    assert len(accepted) == len(rejected) == 1
+                    winner, loser = accepted[0], rejected[0]
+                    assert loser['errorCode'] == 'active_attempt_exists'
+                    assert loser['activeAttemptId'] == winner['attemptId']
+                    assert 'activeIdempotencyKey' not in loser
+                    id_route = '/api/admin/notes/'+note['id']+'/pdf-generation-attempts/by-id/'+loser['activeAttemptId']
+                    active_by_id = api(id_route, token=admin)
+                    assert active_by_id['attemptStatus'] in ('queued','running')
+                    assert 'idempotencyKey' not in active_by_id
+                    api(id_route, token=buyer, ok=(403,))
+                    api(id_route.replace(note['id'], str(uuid.uuid4())), token=admin, ok=(404,))
+
+                    winner_key = winner['idempotencyKey']
+                    loser_key = loser['idempotencyKey']
+
+                    wait_for(
+                        lambda: attempt_state(winner_key)['attemptStatus']
+                            == 'running',
+                        'Accepted attempt did not start',
+                        seconds=30)
+
+                    assert execution_count() == before + 1
+                    assert key_count(winner_key) == 1
+                    assert key_count(loser_key) == 1
+
+                    rejected_state = attempt_state(loser_key)
+                    assert rejected_state['attemptId'] == loser['attemptId']
+                    assert rejected_state['attemptStatus'] == 'failed'
+
+                    pause_marker.unlink()
+
+                    wait_for(
+                        lambda: sql("""
+                            SELECT "Status"
+                            FROM "NotePdfGenerationAttempts"
+                            WHERE "Id"=:'id'::uuid
+                        """, id=winner['attemptId']) == 'Completed',
+                        'Accepted attempt did not finish',
+                        seconds=60)
+
+                    final_state = attempt_state(winner_key)
+                    assert final_state['attemptStatus'] == 'completed'
+                    assert final_state['attemptId'] == winner['attemptId']
+
+                    replay = retry(loser_key, ok=(409,))
+                    assert replay['attemptId'] == loser['attemptId']
+                    assert replay['activeAttemptId'] == winner['attemptId']
+                    assert api(id_route, token=admin)['attemptStatus'] == 'completed'
+                    assert execution_count() == before + 1
+
+                    print('PASS AD-PDF-06: distinct concurrent keys',
+                          'accepted=', winner['attemptId'],
+                          'rejected=', loser['attemptId'],
+                          'jobs=1')
+
+                    print('PASS AD-PDF-07: running to completed between GETs',
+                          'attemptId=', winner['attemptId'])
+
+                finally:
+                    pause_marker.unlink(missing_ok=True)
+                    second_worker.terminate()
+                    second_worker.wait(timeout=15)
+
+
+                # AD-PDF-08: discard a real upstream HTTP response.
+                from http.server import BaseHTTPRequestHandler
+                import http.client
+
+                lost_key = str(uuid.uuid4())
+                before = execution_count()
+                upstream = {}
+                received = threading.Event()
+
+                class DropResponseHandler(BaseHTTPRequestHandler):
+                    def do_POST(self):
+                        target = urllib.parse.urlsplit(base)
+                        conn = http.client.HTTPConnection(
+                            target.hostname, target.port, timeout=30)
+                        try:
+                            body = self.rfile.read(
+                                int(self.headers['Content-Length']))
+                            conn.request("POST", self.path, body=body,
+                                headers={
+                                    'Authorization': self.headers['Authorization'],
+                                    'Content-Type': 'application/json',
+                                    'Idempotency-Key': self.headers['Idempotency-Key']
+                                })
+                            response = conn.getresponse()
+                            upstream['status'] = response.status
+                            upstream['body'] = json.loads(response.read())
+                            self.close_connection = True
+                            received.set()
+                        finally:
+                            conn.close()
+
+                with ThreadingHTTPServer(
+                    ('127.0.0.1', 0), DropResponseHandler
+                ) as proxy:
+                    thread = threading.Thread(
+                        target=proxy.serve_forever, daemon=True)
+                    thread.start()
+                    client = http.client.HTTPConnection(
+                        '127.0.0.1', proxy.server_port, timeout=30)
+                    try:
+                        client.request("POST", retry_path, body=b'{}',
+                            headers={
+                                'Authorization': 'Bearer ' + admin,
+                                'Content-Type': 'application/json',
+                                'Idempotency-Key': lost_key
+                            })
+                        try:
+                            client.getresponse()
+                        except http.client.RemoteDisconnected:
+                            pass
+                        else:
+                            raise AssertionError("Response was not lost")
+                        assert received.wait(10)
+                        assert upstream['status'] == 202
+                    finally:
+                        client.close()
+                        proxy.shutdown()
+                        thread.join(timeout=10)
+
+                lost_id = upstream['body']['attemptId']
+
+                wait_for(
+                    lambda: attempt_state(lost_key)['attemptStatus']
+                        == 'completed',
+                    'Lost response attempt did not complete',
+                    seconds=60)
+
+                assert attempt_state(lost_key)['attemptId'] == lost_id
+                assert retry(lost_key)['attemptId'] == lost_id
+                assert key_count(lost_key) == 1
+                assert execution_count() == before + 1
+
+                print('PASS AD-PDF-08: HTTP response lost',
+                      'attemptId=', lost_id, 'jobs=1')
+
+                # AD-PDF-09: abrupt worker termination and lease recovery.
+                alive = [w for w in workers if w.poll() is None]
+                assert len(alive) == 1
+                owner = alive[0]
+
+                crash_key = str(uuid.uuid4())
+                before = execution_count()
+
+                pause_marker.touch()
+                try:
+                    interrupted = retry(crash_key)
+
+                    wait_for(
+                        lambda: attempt_state(crash_key)['attemptStatus']
+                            == 'running',
+                        'Worker did not claim PDF attempt',
+                        seconds=30)
+
+                    assert execution_count() == before + 1
+
+                    owner.kill()
+                    owner.wait(timeout=15)
+
+                    pause_marker.unlink()
+
+                    replacement_worker = start(base)
+
+                    wait_for(
+                        lambda: attempt_state(crash_key)['attemptStatus']
+                            == 'completed',
+                        'Interrupted PDF attempt was not recovered',
+                        seconds=90)
+
+                    recovered = attempt_state(crash_key)
+
+                    assert recovered['attemptId'] == interrupted['attemptId']
+                    assert key_count(crash_key) == 1
+                    assert execution_count() == before + 2
+
+                    result_path = sql("""
+                        SELECT "ResultBlobPath"
+                        FROM "NotePdfGenerationAttempts"
+                        WHERE "Id"=:'id'::uuid
+                    """, id=recovered['attemptId'])
+
+                    assert result_path
+                    assert (app/"App_Data"/"notes"/result_path
+                            ).read_bytes().startswith(b'%PDF-')
+
+                    if obs_enabled:
+                        recovered_id = recovered["attemptId"]
+
+                        obs_success(recovered_id)
+
+                        starts = [
+                            line for line in obs_lines(recovered_id)
+                            if "PDF generation started." in line
+                        ]
+
+                        assert len(starts) == 2, starts
+
+                        print("PASS PDF-OBS-08: same attempt recovered across two executions")
+
+                    print('PASS AD-PDF-09: abrupt worker recovery',
+                          'attemptId=', recovered['attemptId'],
+                          'logical_jobs=1', 'executions=2')
+
+                finally:
+                    pause_marker.unlink(missing_ok=True)
+
+                # Fail the process after the storage write and before the
+                # publication transaction completes, on this disposable database.
+                prior_path = sql("""SELECT "GeneratedPdfBlobPath" FROM "NoteSubmissions"
+                    WHERE "Id"=:'id'::uuid""", id=note['id'])
+                storage_root = app/"App_Data"/"notes"
+                prior_bytes = (storage_root/prior_path).read_bytes()
+                before_files = set(storage_root.rglob('*.pdf'))
+                staged_key = str(uuid.uuid4())
+                owner = next(w for w in workers if w.poll() is None)
+                sql("""CREATE FUNCTION notmark_qa_hold_publication() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        IF NEW."Status" = 'Completed' AND OLD."Status" = 'Running'
+                            THEN PERFORM pg_sleep(45);
+                        END IF;
+                        RETURN NEW;
+                    END; $$;
+                    CREATE TRIGGER notmark_qa_hold_publication BEFORE UPDATE ON "NotePdfGenerationAttempts"
+                        FOR EACH ROW EXECUTE FUNCTION notmark_qa_hold_publication();""")
+                try:
+                    staged_attempt = retry(staged_key)['attemptId']
+                    staged_path = "generated/"+note['id']+"/"+staged_attempt.replace('-', '')+".pdf"
+                    wait_for(lambda: (storage_root/staged_path).is_file() and
+                        sql("""SELECT count(*) FROM pg_stat_activity WHERE wait_event='PgSleep'
+                            AND query LIKE '%UPDATE "NotePdfGenerationAttempts"%'""")== '1',
+                        'Worker did not reach the storage/publication boundary', seconds=35)
+                    assert attempt_state(staged_key)['attemptStatus'] == 'running'
+                    assert (storage_root/prior_path).read_bytes() == prior_bytes
+                    staged_bytes = (storage_root/staged_path).read_bytes()
+                    staged_size = sql("""SELECT octet_length("Bytes") FROM "NotePdfPublications"
+                        WHERE "AttemptId"=:'id'::uuid""", id=staged_attempt)
+                    assert int(staged_size) == len(staged_bytes) and staged_bytes.startswith(b'%PDF-')
+                    owner.kill()
+                    owner.wait(timeout=15)
+                finally:
+                    if owner.poll() is None:
+                        owner.kill()
+                        owner.wait(timeout=15)
+                    # PostgreSQL may finish its sleep before handling the closed
+                    # client socket. This dedicated QA database owns that session.
+                    sql("""SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+                           WHERE datname=current_database() AND pid<>pg_backend_pid()
+                           AND wait_event='PgSleep'
+                           AND query LIKE '%UPDATE "NotePdfGenerationAttempts"%'""")
+                    sql("""DROP TRIGGER notmark_qa_hold_publication ON "NotePdfGenerationAttempts";
+                          DROP FUNCTION notmark_qa_hold_publication();""")
+                replacement_worker = start(base)
+                wait_for(lambda: attempt_state(staged_key)['attemptStatus']=='completed',
+                         'Stored PDF did not finalize after restart', seconds=90)
+                assert attempt_state(staged_key)['attemptId'] == staged_attempt
+                assert key_count(staged_key) == 1
+                assert (storage_root/staged_path).read_bytes() == staged_bytes
+                assert not (storage_root/prior_path).exists()
+                assert set(storage_root.rglob('*.pdf')) - before_files == {storage_root/staged_path}
+                assert sql("""SELECT count(*) FROM "NotePdfPublications"
+                    WHERE "AttemptId"=:'id'::uuid""", id=staged_attempt) == '0'
+                if obs_enabled:
+                    obs_expect(
+                        staged_attempt,
+                        "PDF stage started.",
+                        "Stage: PUBLICATION_RECOVERY"
+                    )
+
+                    obs_expect(
+                        staged_attempt,
+                        "PDF stage completed.",
+                        "Stage: STORAGE_UPLOAD,",
+                        "DurationMs:"
+                    )
+
+                    obs_expect(
+                        staged_attempt,
+                        "PDF stage completed.",
+                        "Stage: PUBLICATION_DATABASE,",
+                        "DurationMs:"
+                    )
+
+                    obs_expect(
+                        staged_attempt,
+                        "PDF generation ended.",
+                        "FinalStage: COMPLETED",
+                        "TotalDurationMs:"
+                    )
+
+                    starts = [
+                        line for line in obs_lines(staged_attempt)
+                        if "PDF generation started." in line
+                    ]
+
+                    assert len(starts) == 2, starts
+
+                    print("PASS PDF-OBS-09: staged publication recovery telemetry")
+
+                print('PASS AD-PDF-11: post-storage interruption recovered with the same PDF and zero extra objects')
+                if obs_enabled:
+                    assert fixture_mode
+
+                    previous_path = sql("""
+                        SELECT "GeneratedPdfBlobPath"
+                        FROM "NoteSubmissions"
+                        WHERE "Id"=:'id'::uuid
+                    """, id=note["id"])
+
+                    previous_file = storage_root / previous_path
+                    previous_bytes = previous_file.read_bytes()
+
+                    # Invalidate only this synthetic submission's cache
+                    # in the disposable local PostgreSQL database.
+                    sql("""
+                        UPDATE "NotePdfGenerationArtifacts"
+                        SET "SourceDocumentSha256" = repeat('0',64)
+                        WHERE "NoteSubmissionId"=:'id'::uuid
+                    """, id=note["id"])
+
+                    try:
+                        for mode, case, error_code, http_status in (
+                            ("429", "02", "OPENAI_HTTP_ERROR", 429),
+                            ("503", "03", "OPENAI_HTTP_ERROR", 503),
+                            ("invalid_json", "04", "OPENAI_INVALID_JSON", None),
+                            ("response_error", None, "OPENAI_CONVERSION_FAILED", None),
+                            ("refusal", None, "OPENAI_CONVERSION_FAILED", None),
+                            ("incomplete", None, "OPENAI_CONVERSION_FAILED", None),
+                        ):
+                            pdf_obs_mode = mode
+                            calls_before = len(pdf_obs_calls)
+                            failure_key = str(uuid.uuid4())
+                            failure_id = retry(failure_key)["attemptId"]
+
+                            wait_for(
+                                lambda: attempt_state(failure_key)["attemptStatus"] == "failed",
+                                "Expected OpenAI failure: " + mode,
+                                seconds=90
+                            )
+
+                            assert len(pdf_obs_calls) > calls_before
+                            assert all(
+                                value == mode
+                                for value in pdf_obs_calls[calls_before:]
+                            )
+
+                            obs_fields = [
+                                "PDF generation stage failed.",
+                                "Stage: OPENAI_CONVERSION,",
+                                "ErrorCode: " + error_code + ",",
+                                "DurationMs:"
+                            ]
+
+                            if http_status is not None:
+                                obs_fields.append("HttpStatus: " + str(http_status) + ",")
+
+                            obs_expect(failure_id, *obs_fields)
+
+                            obs_expect(
+                                failure_id,
+                                "PDF generation ended.",
+                                "FinalStage: OPENAI_CONVERSION",
+                                "TotalDurationMs:"
+                            )
+
+                            stored_error = sql("""
+                                SELECT coalesce("PdfGenerationError",'')
+                                FROM "NoteSubmissions"
+                                WHERE "Id"=:'id'::uuid
+                            """, id=note["id"])
+
+                            assert pdf_obs_secret not in stored_error
+
+                            assert all(
+                                pdf_obs_secret not in f.read_text(errors="replace")
+                                for f in Path(work).glob("api-*.log")
+                            )
+
+                            assert previous_file.read_bytes() == previous_bytes
+
+                            if case:
+                                print("PASS PDF-OBS-" + case + ": " + mode)
+                            else:
+                                print("PASS OpenAI response redaction: " + mode)
+
+                    finally:
+                        pdf_obs_mode = None
+
+                    recovery_key = str(uuid.uuid4())
+                    recovery_id = retry(recovery_key)["attemptId"]
+
+                    wait_for(
+                        lambda: attempt_state(recovery_key)["attemptStatus"] == "completed",
+                        "OpenAI failure recovery did not complete",
+                        seconds=90
+                    )
+
+                    obs_success(recovery_id)
+
+                    obs_expect(
+                        recovery_id,
+                        "PDF stage completed.",
+                        "Stage: OPENAI_CONVERSION,",
+                        "DurationMs:"
+                    )
+
+                    obs_expect(
+                        recovery_id,
+                        "PDF cache status.",
+                        "ConversionCacheHit: False",
+                        "LatexCacheHit: False"
+                    )
+
+                    assert all(
+                        pdf_obs_secret not in f.read_text(errors="replace")
+                        for f in Path(work).glob("api-*.log")
+                    )
+
+                    print("PASS PDF-OBS-06: sensitive response redaction and recovery")
+
+                print('ADMIN PDF EXTENDED ACCEPTANCE: COMPLETE')
+
+
             # The trigger pauses the first writer after storage while the
             # transaction owns the advisory lock and no row is yet visible.
             from concurrent.futures import ThreadPoolExecutor
@@ -1187,16 +2012,194 @@ def run():
             print('PASS: fenced late arrival cannot create a record or replace the successful original')
             other=api(request_path,dict(verificationId=verification,classLevel=2,courseName='Analiz',
                 topic='Başka Konu',contentType='NoteOnly'),buyer)
-            api(request_path+'/'+other['id']+'/ready-notes/'+note['id']+'/preview',token=buyer,ok=(404,))
+            api(request_path+'/'+other['id']+'/ready-notes/'+note['id']+'/preview-metadata',token=buyer,ok=(404,))
             preview=api(preview_path,token=buyer)
-            assert preview!=result and preview.startswith(b'%PDF-')
-            assert len(re.findall(rb'/Type\s*/Page\b',preview))==1
+            assert isinstance(preview,dict)
+            assert set(preview)=={
+                'heading','courseName','contentType','pageCount','topics'
+            }, preview
+
+            assert preview['heading']==rq['topic']
+            assert preview['courseName']==rq['courseName']
+            assert isinstance(preview['pageCount'],int)
+            assert preview['pageCount']>=2
+            assert isinstance(preview['topics'],list)
+
+            assert all(
+                isinstance(t,str) and 0<len(t)<=180
+                for t in preview['topics']
+            )
+
+            assert len(preview['topics'])==len(set(preview['topics']))
+            assert 'compiler-output page' not in str(preview)
+
             if fixture_mode:
-                decoded=preview
-                for stream in re.findall(rb'stream\r?\n(.*?)\r?\nendstream',preview,re.S):
-                    if stream.startswith(b'x'): decoded+=zlib.decompress(stream)
-                assert b'compiler-output page 3' in decoded
-                assert b'compiler-output page 1' not in decoded and b'compiler-output page 2' not in decoded
+                assert preview['pageCount']==3, preview
+
+                print('PASS P73: actual page count and metadata-only response')
+
+                artifact_json=sql(
+                    """SELECT "DocumentModelJson"
+                       FROM "NotePdfGenerationArtifacts"
+                       WHERE "NoteSubmissionId"=:'id'::uuid""",
+                    id=note['id']
+                )
+
+                import json as preview_json
+
+                artifact=preview_json.loads(artifact_json)
+                sections=artifact.get(
+                    'sections',artifact.get('Sections',[])
+                )
+
+                expected_topics=[]
+
+                for section in sections:
+                    heading=section.get(
+                        'heading',section.get('Heading','')
+                    )
+                    heading=(heading or '').strip()
+
+                    if heading and len(heading)<=180 and heading not in expected_topics:
+                        expected_topics.append(heading)
+
+                assert expected_topics, 'Fixture must contain headings'
+
+                assert preview['topics']==expected_topics[:100], (
+                    preview['topics'],expected_topics
+                )
+
+                print('PASS P73: persisted headings match preview')
+
+                # An incompatible artifact must never expose stale topics.
+                try:
+                    sql(
+                        """UPDATE "NotePdfGenerationArtifacts"
+                           SET "TemplateVersion"='p73-incompatible-fixture'
+                           WHERE "NoteSubmissionId"=:'id'::uuid""",
+                        id=note['id']
+                    )
+
+                    incompatible=api(preview_path,token=buyer)
+                    assert incompatible['topics']==[], incompatible
+                    assert incompatible['pageCount']==preview['pageCount']
+                    assert incompatible['heading']==preview['heading']
+
+                    print('PASS P73: incompatible artifact hides topics')
+
+                finally:
+                    sql(
+                        """UPDATE "NotePdfGenerationArtifacts" a
+                           SET "TemplateVersion"=n."PdfTemplateVersion"
+                           FROM "NoteSubmissions" n
+                           WHERE a."NoteSubmissionId"=n."Id"
+                           AND n."Id"=:'id'::uuid""",
+                        id=note['id']
+                    )
+
+                assert api(preview_path,token=buyer)==preview
+
+                legacy_path=preview_path.replace(
+                    '/preview-metadata','/preview'
+                )
+
+                legacy_pdf=api(legacy_path,token=buyer)
+
+                assert legacy_pdf.startswith(b'%PDF-')
+
+                print('PASS P73: legacy PDF endpoint remains compatible')
+
+                try:
+                    sql(
+                        """UPDATE "NotePdfGenerationArtifacts"
+                           SET "DocumentModelJson"='{}'
+                           WHERE "NoteSubmissionId"=:'id'::uuid""",
+                        id=note['id']
+                    )
+
+                    incomplete=api(preview_path,token=buyer)
+
+                    assert incomplete['topics']==[], incomplete
+                    assert incomplete['pageCount']==preview['pageCount']
+                    assert incomplete['heading']==preview['heading']
+
+                    print('PASS P73: incomplete document model hides topics')
+
+                finally:
+                    sql(
+                        """UPDATE "NotePdfGenerationArtifacts"
+                           SET "DocumentModelJson"='""" +
+                        artifact_json.replace("'", "''") +
+                        """'
+                           WHERE "NoteSubmissionId"=:'id'::uuid""",
+                        id=note['id']
+                    )
+
+                assert api(preview_path,token=buyer)==preview
+
+                # Verify invalid document structures and unavailable metadata.
+                for invalid_model in ("[]", "null", '{"sections":42}'):
+                    try:
+                        sql(
+                            """UPDATE "NotePdfGenerationArtifacts"
+                               SET "DocumentModelJson"='""" +
+                            invalid_model +
+                            """'
+                               WHERE "NoteSubmissionId"=:'id'::uuid""",
+                            id=note['id']
+                        )
+                        fallback=api(preview_path,token=buyer)
+                        assert fallback['topics']==[], fallback
+                        assert fallback['pageCount']==preview['pageCount']
+                        assert fallback['heading']==preview['heading']
+                        print(
+                            'PASS P73: invalid document structure hides topics'
+                        )
+                    finally:
+                        sql(
+                            """UPDATE "NotePdfGenerationArtifacts"
+                               SET "DocumentModelJson"='""" +
+                            artifact_json.replace("'", "''") +
+                            """'
+                               WHERE "NoteSubmissionId"=:'id'::uuid""",
+                            id=note['id']
+                        )
+                    assert api(preview_path,token=buyer)==preview
+
+                # Simulate an unavailable matching artifact without
+                # deleting persisted data.
+                try:
+                    sql(
+                        """UPDATE "NotePdfGenerationArtifacts"
+                           SET "RenderedAt"=(
+                               SELECT "PdfGeneratedAt" + interval '1 day'
+                               FROM "NoteSubmissions"
+                               WHERE "Id"=:'id'::uuid
+                           )
+                           WHERE "NoteSubmissionId"=:'id'::uuid""",
+                        id=note['id']
+                    )
+                    unavailable=api(preview_path,token=buyer)
+                    assert unavailable['topics']==[], unavailable
+                    assert unavailable['pageCount']==preview['pageCount']
+                    assert unavailable['heading']==preview['heading']
+                    print('PASS P73: newer artifact hides topics')
+                finally:
+                    sql(
+                        """UPDATE "NotePdfGenerationArtifacts"
+                           SET "RenderedAt"=(
+                               SELECT "PdfGeneratedAt"
+                               FROM "NoteSubmissions"
+                               WHERE "Id"=:'id'::uuid
+                           )
+                           WHERE "NoteSubmissionId"=:'id'::uuid""",
+                        id=note['id']
+                    )
+                assert api(preview_path,token=buyer)==preview
+
+
+
+
                 single_page_marker.touch()
                 dated_note=api(submit,token=seller,form=dict(fields,RequestId=date_range['id']),ok=(202,),headers={'Idempotency-Key':str(uuid.uuid4())})
                 dated_detail=submit+'/'+dated_note['id']
@@ -1204,12 +2207,12 @@ def run():
                 api('/api/admin/notes/'+dated_note['id']+'/decision',
                     dict(approve=True,reviewNote='QA dated',salePrice=date_range['suggestedMinPrice']),admin)
                 wait_for(lambda: api(dated_detail,token=seller).get('generatedPdfAvailable'),'Single-page PDF missing')
-                dated_preview=request_path+'/'+date_range['id']+'/ready-notes/'+dated_note['id']+'/preview'
+                dated_preview=request_path+'/'+date_range['id']+'/ready-notes/'+dated_note['id']+'/preview-metadata'
                 assert api(dated_preview,token=buyer,ok=(422,))['pageCount']==1
                 dated_events=[e for e in api(request_path+'/progress/updates',token=buyer) if e['requestId']==date_range['id']]
                 assert [e['kind'] for e in dated_events]==['Ready','Uploaded']
                 assert all(e['topic']==date_range['topic'] for e in dated_events)
-            print('PASS: request stages, notification isolation, one-page preview and document access')
+            print('PASS: request stages, notification isolation, metadata-only preview and document access')
 
 
 
@@ -1409,7 +2412,7 @@ def run():
                 assert api(
                     preview_path,
                     token=buyer
-                ).startswith(b'%PDF-')
+                ) == preview
 
                 print(
                     'PASS SV03 HTTP 23: preview independent of display names'
@@ -1420,7 +2423,7 @@ def run():
                 token=buyer
             )
 
-            assert restored_preview.startswith(b'%PDF-')
+            assert restored_preview == preview
 
             print(
                 'PASS SV02 HTTP 11: valid preview access restored'
@@ -1486,9 +2489,6 @@ def run():
             print('PASS: 20/80 revenue unchanged, deadlines hide requests and close once, orders survive')
             print('PASS: PDF generation and buyer-only unpaid cancellation; reorder succeeds')
             print('PASS: clean startup, catalog, student verification, valid/truncated PDF, access, interrupted review recovery')
-            if os.environ.get('NOTMARK_QA_REAL_BROWSER') == '1':
-                from pdf_upload_browser import run_pdf_browser
-                run_pdf_browser(base, api, pdf, wait_for, sql, seller, buyer, verification, admin)
 
             # SV03_ACCOUNT_PARTITION_HTTP: all fixtures are synthetic and local.
             # Keep this after the existing smoke assertions to avoid changing their counts.
@@ -1665,9 +2665,12 @@ def run():
                 salePrice=test_request['suggestedMinPrice']),admin)
             wait_for(lambda: api(test_detail,token=test_seller).get('generatedPdfAvailable'),'Test note PDF missing')
             assert api(test_detail+'/generated-document',token=test_seller).startswith(b'%PDF-')
-            test_preview=request_path+'/'+test_request['id']+'/ready-notes/'+test_note['id']+'/preview'
-            assert api(test_preview,token=test_buyer).startswith(b'%PDF-')
-            assert api(preview_path,token=buyer).startswith(b'%PDF-')
+            test_preview=request_path+'/'+test_request['id']+'/ready-notes/'+test_note['id']+'/preview-metadata'
+            test_metadata=api(test_preview,token=test_buyer)
+            assert isinstance(test_metadata,dict)
+            assert test_metadata['pageCount']>=2
+            assert set(test_metadata)==set(preview)
+            assert api(preview_path,token=buyer)==preview
             test_order=api('/api/orders',dict(noteSubmissionId=test_note['id']),test_buyer)
             assert test_order['status']=='PendingPayment'
             partition_pass('same-partition PDF upload, approval, preview and order work')
@@ -1819,6 +2822,11 @@ def run():
             if os.environ.get('NOTMARK_QA_ACCEPTANCE_D3_G1') == '1':
                 from acceptance_d3_g1 import verify_d3_g1
                 verify_d3_g1(api, sql, request_path, buyer, seller, verification, canonical_program, real_seller_id)
+
+            if os.environ.get('NOTMARK_QA_REAL_BROWSER') == '1':
+                from pdf_upload_browser import run_pdf_browser
+                run_pdf_browser(base, api, pdf, wait_for, sql, seller, buyer, verification, admin,
+                    app/'App_Data'/'notes'/'original')
 
         finally:
             for proc in workers:

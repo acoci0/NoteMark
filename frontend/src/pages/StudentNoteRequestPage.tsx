@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   FileText,
   GraduationCap,
   Library,
@@ -36,6 +37,8 @@ import type {
 type ApiErrorResponse = {
   message?: string;
 };
+
+const QUESTION_QUOTE_DELAY_MS = 275;
 
 type PriceQuote = { min: number; max: number; multiplier: number; durationDays: number };
 const priceNumber = new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -117,7 +120,6 @@ export default function StudentNoteRequestPage() {
     );
 
   const [priority, setPriority] = useState<NoteRequestPriority>("Normal");
-  const [quote, setQuote] = useState<{ key: string; data?: PriceQuote } | null>(null);
   const [quoteRetry, setQuoteRetry] = useState(0);
 
   const [
@@ -199,22 +201,52 @@ export default function StudentNoteRequestPage() {
    * yeniden hesaplanır.
    */
   const quotedQuestionCount = contentType === "StudyQuestions" ? questionCount : undefined;
-  const quoteKey = `${contentType}:${quotedQuestionCount ?? ""}:${priority}:${quoteRetry}`;
+  // A return to the same count after another selection still needs a fresh quote.
+  const quoteKey = useMemo(
+    () => ({ contentType, questionCount: quotedQuestionCount, priority, retry: quoteRetry }),
+    [contentType, quotedQuestionCount, priority, quoteRetry],
+  );
+  const [quote, setQuote] = useState<{ key: typeof quoteKey; data?: PriceQuote } | null>(null);
   const priceRange = quote?.key === quoteKey ? quote.data : undefined;
   const quoteFailed = quote?.key === quoteKey && !quote.data;
 
+  const previousQuoteKey = useRef<typeof quoteKey | null>(null);
+
   useEffect(() => {
+    const previous = previousQuoteKey.current;
+    previousQuoteKey.current = quoteKey;
+
     const controller = new AbortController();
-    studentApi.get<PriceQuote>("/student/note-requests/quote", {
-      signal: controller.signal,
-      params: { contentType, questionCount: quotedQuestionCount, priority },
-    }).then(({ data }) => {
-      if (!controller.signal.aborted) setQuote({ key: quoteKey, data });
-    }).catch(() => {
-      if (!controller.signal.aborted) setQuote({ key: quoteKey });
-    });
-    return () => controller.abort();
-  }, [contentType, quotedQuestionCount, priority, quoteKey]);
+    const { contentType, questionCount, priority } = quoteKey;
+
+    // Debounce only changes to the selected question count.
+    const shouldDebounce =
+      previous !== null &&
+      contentType === "StudyQuestions" &&
+      previous.contentType === contentType &&
+      previous.questionCount !== questionCount &&
+      previous.priority === priority &&
+      previous.retry === quoteKey.retry;
+    const loadQuote = async () => {
+      try {
+        const { data } = await studentApi.get<PriceQuote>("/student/note-requests/quote", {
+          signal: controller.signal,
+          params: { contentType, questionCount, priority },
+        });
+        if (!controller.signal.aborted) setQuote({ key: quoteKey, data });
+      } catch {
+        if (!controller.signal.aborted) setQuote({ key: quoteKey });
+      }
+    };
+    const timer = shouldDebounce
+      ? window.setTimeout(loadQuote, QUESTION_QUOTE_DELAY_MS)
+      : undefined;
+    if (timer === undefined) void loadQuote();
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [quoteKey]);
 
   useEffect(() => {
     const load =
@@ -425,11 +457,9 @@ export default function StudentNoteRequestPage() {
       </header>
 
       {error && (
-        <div
-          className="note-request-message note-request-message--error"
-          role="alert"
-        >
-          {error}
+        <div className="note-request-message note-request-message--error nm-feedback nm-feedback--error" role="alert">
+          <AlertTriangle size={18} aria-hidden="true" />
+          <span>{error}</span>
         </div>
       )}
 
@@ -504,8 +534,9 @@ export default function StudentNoteRequestPage() {
 
           {approvedVerifications.length ===
           0 ? (
-            <div className="note-request-warning">
+            <div className="note-request-warning nm-feedback" role="status">
               <GraduationCap
+                aria-hidden="true"
                 size={20}
               />
 
@@ -897,8 +928,15 @@ export default function StudentNoteRequestPage() {
                     .value
                 )
               }
-              placeholder="Örn. Kısmi integrasyon ve belirli integral ağırlıklı olsun."
+              placeholder="Eklemek istediğiniz ayrıntılar"
+              aria-describedby="note-request-additional-example"
             />
+
+            <small id="note-request-additional-example">
+              {scope === "topic"
+                ? "Örn. Kısmi integrasyon ve bir çözümlü örnek"
+                : "Örn. Seçtiğim derslerde çözülen örnekler de dahil olsun"}
+            </small>
 
             <small className="note-request-character-count">
               {
@@ -928,7 +966,9 @@ export default function StudentNoteRequestPage() {
         <aside className="note-request-price-card request-price-summary">
           <div aria-live="polite">
             <span>Tahmini fiyat aralığı</span>
-            <strong>{priceRange
+            <strong className={quoteFailed ? "nm-feedback nm-feedback--error request-price-error" : undefined}>
+              {quoteFailed && <AlertTriangle size={18} aria-hidden="true" />}
+              {priceRange
               ? `${priceNumber.format(priceRange.min)}–${priceNumber.format(priceRange.max)} TL`
               : quoteFailed ? "Hesaplanamadı" : "Hesaplanıyor…"}</strong>
           </div>
@@ -937,7 +977,7 @@ export default function StudentNoteRequestPage() {
             {quotedQuestionCount ? ` · ${quotedQuestionCount} soru` : ""} · {priceRange.durationDays} gün
             {priceRange.multiplier > 1 ? ` · %${Math.round((priceRange.multiplier - 1) * 100)} öncelik farkı` : ""}
           </p>}
-          {quoteFailed && <button type="button" className="secondary-button"
+          {quoteFailed && <button type="button" className="secondary-button nm-action nm-action--accent request-price-retry"
             onClick={() => setQuoteRetry((previous) => previous + 1)}>Fiyatı tekrar hesapla</button>}
           <p>Bu bir tahmindir. Talep oluşturmak ücretli değildir. Yayın süresi sunucunun belirlediği kapanışta sona erer.</p>
 

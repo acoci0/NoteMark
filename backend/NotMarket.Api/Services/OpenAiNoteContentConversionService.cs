@@ -318,8 +318,9 @@ public sealed class OpenAiNoteContentConversionService(
         {
             throw new HttpRequestException(
                 $"OpenAI içerik dönüştürme isteği başarısız oldu. " +
-                $"HTTP durum kodu: {(int)response.StatusCode}. " +
-                $"OpenAI yanıtı: {LimitErrorMessage(responseJson)}");
+                $"HTTP durum kodu: {(int)response.StatusCode}.",
+                inner: null,
+                statusCode: response.StatusCode);
         }
 
         using var responseDocument =
@@ -1296,7 +1297,7 @@ public sealed class OpenAiNoteContentConversionService(
         )
         {
             throw new InvalidOperationException(
-                $"OpenAI içerik dönüştürme hatası: {error.GetRawText()}");
+                "OpenAI içerik dönüştürme hatası.");
         }
 
         if (
@@ -1353,21 +1354,8 @@ public sealed class OpenAiNoteContentConversionService(
                         "refusal"
                 )
                 {
-                    var refusalMessage =
-                        contentItem.TryGetProperty(
-                            "refusal",
-                            out var refusal)
-                            ? refusal.GetString()
-                            : null;
-
                     throw new InvalidOperationException(
-                        "OpenAI belge dönüştürme işlemini reddetti." +
-                        (
-                            string.IsNullOrWhiteSpace(
-                                refusalMessage)
-                                ? string.Empty
-                                : $" Açıklama: {refusalMessage}"
-                        ));
+                        "OpenAI belge dönüştürme işlemini reddetti.");
                 }
             }
         }
@@ -1381,8 +1369,7 @@ public sealed class OpenAiNoteContentConversionService(
         )
         {
             throw new InvalidOperationException(
-                "OpenAI belge dönüştürme işlemi eksik tamamlandı. " +
-                $"Ayrıntı: {incompleteDetails.GetRawText()}");
+                "OpenAI belge dönüştürme işlemi eksik tamamlandı.");
         }
 
         throw new InvalidOperationException(

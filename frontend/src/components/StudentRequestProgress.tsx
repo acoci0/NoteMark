@@ -42,7 +42,10 @@ function RequestProgressContent({
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<StudentReadyNote | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const previewRequested = useRef(false);
   const notesId = useId();
+  const chooserId = useId();
   const readyAt = progress?.readyAt;
 
   useEffect(() => {
@@ -57,6 +60,15 @@ function RequestProgressContent({
       if (!controller.signal.aborted) {
         setError(false);
         setNotes(data);
+        if (previewRequested.current) {
+          previewRequested.current = false;
+          if (data.length === 1) {
+            setSelected(data[0]);
+            setChoosing(false);
+          } else {
+            setChoosing(data.length > 1);
+          }
+        }
       }
     }).catch(() => {
       if (!controller.signal.aborted) setError(true);
@@ -65,6 +77,7 @@ function RequestProgressContent({
     });
     return () => controller.abort();
   }, [open, requestId, readyAt, attempt]);
+
 
   if (!progress) {
     return <p className="request-progress-muted" role="status">
@@ -78,10 +91,51 @@ function RequestProgressContent({
       <strong className={progress.stage === "Ready" ? "request-progress-ready" : undefined}>{title}</strong>
       <p>{detail}</p>
       {progress.stage === "Ready" && <>
-        <button className="secondary-button" type="button" aria-expanded={open} aria-controls={open ? notesId : undefined}
-          onClick={() => setOpen(current => !current)}>
-          <FileCheck2 size={16} aria-hidden="true" /> {open ? "Hazır notları gizle" : "Hazır notları gör"}
-        </button>
+        <div className="request-progress-actions">
+          <button className="secondary-button" type="button"
+            aria-expanded={open} aria-controls={open ? notesId : undefined}
+            onClick={() => {
+              if (open) {
+                previewRequested.current = false;
+                setChoosing(false);
+              }
+              setOpen(current => !current);
+            }}>
+            <FileCheck2 size={16} aria-hidden="true" />
+            {open ? "Hazır notları gizle" : "Hazır notları gör"}
+          </button>
+          <button className="secondary-button" type="button"
+            aria-expanded={choosing}
+            aria-controls={choosing ? chooserId : undefined}
+            onClick={() => {
+              if (choosing) {
+                setChoosing(false);
+                return;
+              }
+              previewRequested.current = true;
+              setChoosing(false);
+              setOpen(true);
+              setAttempt(current => current + 1);
+            }}>
+            <Eye size={16} aria-hidden="true" />
+            Ücretsiz önizleme
+          </button>
+        </div>
+        {choosing && notes && notes.length > 1 &&
+          <div className="request-preview-chooser" id={chooserId}>
+            <p>Önizlemek istediğiniz notu seçin.</p>
+            {notes.map(note =>
+              <button key={note.id} type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setSelected(note);
+                  setChoosing(false);
+                }}>
+                <Eye size={16} aria-hidden="true" />
+                {note.title}
+              </button>
+            )}
+          </div>}
         {open && <div className="request-preview-list" id={notesId}>
           {loading && notes !== null &&
             <p role="status">Hazır notlar güncelleniyor…</p>}
@@ -94,12 +148,6 @@ function RequestProgressContent({
               setAttempt(current => current + 1);
             }}>Tekrar dene</button>
           </div>}
-          {notes !== null && !error &&
-            <button className="secondary-button" type="button"
-              disabled={loading}
-              onClick={() => setAttempt(current => current + 1)}>
-              Hazır notları yenile
-            </button>}
           {notes === null ? (!error && <p role="status">Notlar yükleniyor…</p>)
             : notes.length === 0 ? <p>Şu anda görüntülenebilir not yok.</p>
               : notes.map((note) => <article className="request-preview-card" key={note.id}>
@@ -108,9 +156,6 @@ function RequestProgressContent({
                   <p>{note.courseName}{note.topic ? ` · ${note.topic}` : ""}</p>
                   <p>{contentLabels[note.contentType]} · {date.format(new Date(note.pdfGeneratedAt))} · {price.format(note.salePrice)}</p>
                 </div>
-                <button className="secondary-button" type="button" onClick={() => setSelected(note)}>
-                  <Eye size={16} aria-hidden="true" /> Ücretsiz önizleme
-                </button>
               </article>)}
         </div>}
       </>}
@@ -126,7 +171,13 @@ function NotePreviewDialog({ requestId, note, close }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [preview, setPreview] = useState<{ url: string; count: number } | null>(null);
+  const [preview, setPreview] = useState<{
+    heading: string;
+    courseName: string;
+    contentType: StudentReadyNote["contentType"];
+    pageCount: number;
+    topics: string[];
+  } | null>(null);
   const [error, setError] = useState("");
   const [retryAllowed, setRetryAllowed] = useState(true);
   const [attempt, setAttempt] = useState(0);
@@ -143,26 +194,31 @@ function NotePreviewDialog({ requestId, note, close }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    let url: string | undefined;
     async function load() {
       setError("");
       setRetryAllowed(true);
       setPreview(null);
       try {
-        const response = await studentApi.get<Blob>(
-          `/student/note-requests/${requestId}/ready-notes/${note.id}/preview`,
-          { responseType: "blob", signal: controller.signal },
+        const response = await studentApi.get<NonNullable<typeof preview>>(
+          `/student/note-requests/${requestId}/ready-notes/${note.id}/preview-metadata`,
+          { signal: controller.signal },
         );
         if (controller.signal.aborted) return;
-        if (response.data.type !== "application/pdf") throw new Error("Unexpected preview type");
-        url = URL.createObjectURL(response.data);
-        setPreview({ url, count: Number(response.headers["x-note-page-count"]) });
+        const data = response.data;
+        if (!data || typeof data.heading !== "string" ||
+            typeof data.courseName !== "string" ||
+            !Number.isInteger(data.pageCount) || data.pageCount < 1 ||
+            !Array.isArray(data.topics) ||
+            !data.topics.every(topic => typeof topic === "string")) {
+          throw new Error("Unexpected preview response");
+        }
+        setPreview(data);
       } catch (err) {
         if (controller.signal.aborted) return;
         if (isAxiosError(err) && err.response?.status === 422) {
           let reason = "Bu not için önizleme oluşturulamıyor.";
           try {
-            const body = JSON.parse(await (err.response.data as Blob).text()) as { pageCount?: number };
+            const body = err.response.data as { pageCount?: number };
             if (body.pageCount === 1) {
               reason = "Bu not tek sayfa. Tam içeriği paylaşmamak için önizleme gösterilmiyor.";
               setRetryAllowed(false);
@@ -185,7 +241,6 @@ function NotePreviewDialog({ requestId, note, close }: {
     void load();
     return () => {
       controller.abort();
-      if (url) URL.revokeObjectURL(url);
     };
   }, [attempt, note.id, requestId]);
 
@@ -196,18 +251,41 @@ function NotePreviewDialog({ requestId, note, close }: {
     <header>
       <div>
         <span className="section-kicker">ÜCRETSİZ ÖNİZLEME</span>
-        <h2 id={titleId}>{note.title}</h2>
+        <h2 id={titleId}>{preview?.heading || note.topic || note.courseName}</h2>
       </div>
       <button className="secondary-button" type="button" aria-label="Önizlemeyi kapat" onClick={close}><X size={20} /></button>
     </header>
-    {preview ? <>
-      <p>{preview.count > 1 ? `PDF toplam ${preview.count} sayfa. ` : ""}Burada yalnızca bir örnek sayfa gösterilir.</p>
-      <a className="request-preview-external" href={preview.url} target="_blank" rel="noopener noreferrer">Örnek sayfayı yeni sekmede aç</a>
-      <iframe src={preview.url + "#toolbar=0"} title={`${note.title}: örnek PDF sayfası`} />
-    </> : error ? <>
+    {preview ? <article className="request-preview-document">
+      <span className="request-preview-brand">NotMark</span>
+      <p className="request-preview-document-kicker">DERS NOTU · İÇERİK TANITIMI</p>
+      <h3>{preview.courseName}</h3>
+      <h4>{preview.heading}</h4>
+
+      <div className="request-preview-metadata">
+        <div>
+          <span>PDF sayfa sayısı</span>
+          <strong>{preview.pageCount} sayfa</strong>
+        </div>
+        <div>
+          <span>İçerik türü</span>
+          <strong>{contentLabels[preview.contentType] || "Ders notu"}</strong>
+        </div>
+      </div>
+
+      <h4>İçindekiler</h4>
+      {preview.topics.length > 0
+        ? <ol>{preview.topics.map((topic, index) =>
+            <li key={index}>{topic}</li>)}</ol>
+        : <p>Bu not için doğrulanmış konu listesi bulunmuyor.</p>}
+
+      <footer>
+        Bu sayfa yalnızca içerik tanıtımıdır.
+        Ders notunun tamamı satın alma sonrasında erişilebilir.
+      </footer>
+    </article> : error ? <>
       <p role="alert">{error}</p>
       {retryAllowed && <button className="secondary-button" type="button"
         onClick={() => { setError(""); setAttempt(attempt + 1); }}>Tekrar dene</button>}
-    </> : <p role="status">Örnek PDF sayfası hazırlanıyor…</p>}
+    </> : <p role="status">İçerik önizlemesi hazırlanıyor…</p>}
   </dialog>;
 }

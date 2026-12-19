@@ -1,0 +1,23 @@
+.student-app-shell .marketplace-empty > .nm-empty-action {
+  appearance: none;
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  inline-size: 11rem;
+  max-inline-size: 100%;
+  min-block-size: 46px;
+  margin: 20px auto 0;
+  padding: 9px 12px;
+  gap: 8px;
+  border-radius: 13px;
+  font-size: 13px;
+}
+
+.student-app-shell .marketplace-empty > .nm-empty-action > svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  margin: 0;
+  filter: none;
+  transform: none;
+}

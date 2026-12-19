@@ -44,7 +44,7 @@ async function setup(page, { notes, preview } = {}) {
     if (path.endsWith(`/student/note-requests/${requestId}`)) return json(route,request());
     if (path.endsWith(`/student/note-requests/${otherId}`)) return json(route,request(otherId));
     if (path.endsWith('/ready-notes')) return notes ? notes(route,path) : json(route,[readyNote()]);
-    if (path.endsWith('/preview')) return preview ? preview(route,path) : json(route,{message:'fail'},503);
+    if (path.endsWith('/preview-metadata')) return preview ? preview(route,path) : json(route,{message:'fail'},503);
     if (path.endsWith('/student/verifications')) return json(route,[]);
     if (path.endsWith('/analytics/visits')) return json(route,{ok:true});
     return json(route,[]);
@@ -55,26 +55,32 @@ async function openPreview(page) {
   await page.goto(`/student/note-requests?talep=${requestId}`);
   const list = page.locator('.request-preview-list');
   await expect(list.getByRole('heading', { name: 'Hazır Analiz Notu' })).toBeVisible();
-  await list.getByRole('button', { name: 'Ücretsiz önizleme' }).click();
+  await page.locator('.request-progress-actions')
+    .getByRole('button', { name: 'Ücretsiz önizleme', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   return dialog;
 }
 
 for (const [code, text] of [[429,'yoğun'],[503,'ulaşılamıyor']]) {
-  test(`F1: ${code} geçici hata açıklanır, tekrar dene gerçek PDF önizlemesini açar`,async ({page}) => {
+  test(`F1: ${code} geçici hata açıklanır, tekrar dene içerik tanıtımını açar`,async ({page}) => {
     let calls = 0;
     await setup(page,{preview:route => {
       calls += 1;
-      return calls===1 ? json(route,{message:'unavailable'},code) : route.fulfill({
-        status:200, headers:{...headers,'x-note-page-count':'3'},contentType:'application/pdf',
-        body:Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF'),
+      return calls===1 ? json(route,{message:'unavailable'},code) : json(route, {
+        heading: 'İntegral',
+        courseName: 'Analiz II',
+        contentType: 'NoteOnly',
+        pageCount: 3,
+        topics: ['Belirli integral', 'İntegrasyon yöntemleri'],
       });
     }});
     const dialog=await openPreview(page);
     await expect(dialog.getByRole('alert')).toContainText(text);
     await dialog.getByRole('button',{name:'Tekrar dene'}).click();
-    await expect(dialog.getByRole('link',{name:'Örnek sayfayı yeni sekmede aç'})).toBeVisible();
+    await expect(dialog.getByText('3 sayfa', {exact:true})).toBeVisible();
+    await expect(dialog.getByText('Belirli integral', {exact:true})).toBeVisible();
+    await expect(dialog.locator('iframe')).toHaveCount(0);
     expect(calls).toBe(2);
   });
 }
@@ -174,7 +180,11 @@ test('F2: refresh failure preserves successful results', async ({ page }) => {
   await expect(oldNote).toBeVisible();
 
   await panel.getByRole('button', {
-    name: 'Hazır notları yenile',
+    name: 'Hazır notları gizle',
+  }).click();
+
+  await panel.getByRole('button', {
+    name: 'Hazır notları gör',
   }).click();
 
   try {
@@ -205,4 +215,124 @@ test('F2: refresh failure preserves successful results', async ({ page }) => {
   await expect(panel.getByRole('alert')).toHaveCount(0);
 
   expect(calls).toBe(3);
+});
+
+
+test('P73: ortak önizleme ve doğru not seçimi', async ({page}) => {
+  let selectedPath = '';
+
+  await setup(page, {
+    notes: route => json(route, [
+      readyNote(),
+      readyNote(otherNoteId),
+    ]),
+    preview: (route, path) => {
+      selectedPath = path;
+      return json(route, {
+        heading: 'İntegral',
+        courseName: 'Analiz II',
+        contentType: 'NoteOnly',
+        pageCount: 12,
+        topics: ['İntegrasyon yöntemleri'],
+      });
+    },
+  });
+
+  await page.goto(`/student/note-requests?talep=${requestId}`);
+
+  const panel = page.locator('.request-progress');
+
+  await expect(panel.locator('.request-preview-card')).toHaveCount(2);
+
+  await expect(panel.getByRole('button', {
+    name: 'Hazır notları yenile',
+  })).toHaveCount(0);
+
+  const previewButton = panel.getByRole('button', {
+    name: 'Ücretsiz önizleme',
+    exact: true,
+  });
+
+  await expect(previewButton).toHaveCount(1);
+  await previewButton.click();
+
+  const chooser = panel.locator('.request-preview-chooser');
+
+  await expect(chooser).toBeVisible();
+
+  await chooser.getByRole('button', {
+    name: 'Hazır Cebir Notu',
+  }).click();
+
+  const dialog = page.getByRole('dialog');
+
+  await expect(dialog.getByText('12 sayfa', {
+    exact: true,
+  })).toBeVisible();
+
+  await expect(dialog.getByText('İntegrasyon yöntemleri', {
+    exact: true,
+  })).toBeVisible();
+
+  await expect(dialog.locator('iframe')).toHaveCount(0);
+
+  expect(selectedPath).toContain(otherNoteId);
+});
+
+test('P73: tarih başlığı ve eksik konu bilgisi', async ({page}) => {
+  await setup(page, {
+    preview: route => json(route, {
+      heading: '17.12.2026 tarihli ders',
+      courseName: 'Analiz II',
+      contentType: 'NoteOnly',
+      pageCount: 8,
+      topics: [],
+    }),
+  });
+
+  const dialog = await openPreview(page);
+
+  await expect(dialog.getByRole('heading', {
+    level: 2,
+    name: '17.12.2026 tarihli ders',
+  })).toBeVisible();
+
+  await expect(dialog.getByText('8 sayfa', {
+    exact: true,
+  })).toBeVisible();
+
+  await expect(dialog.getByText(
+    'Bu not için doğrulanmış konu listesi bulunmuyor.'
+  )).toBeVisible();
+
+  await expect(dialog.locator('iframe')).toHaveCount(0);
+});
+
+test('P73: 320px mobil görünümde yatay taşma yok', async ({page}) => {
+  await page.setViewportSize({
+    width: 320,
+    height: 740,
+  });
+
+  await setup(page, {
+    preview: route => json(route, {
+      heading: 'İntegral',
+      courseName: 'Analiz II',
+      contentType: 'NoteOnly',
+      pageCount: 24,
+      topics: ['Belirli integral', 'İntegrasyon yöntemleri'],
+    }),
+  });
+
+  const dialog = await openPreview(page);
+
+  await expect(dialog.getByText('24 sayfa', {
+    exact: true,
+  })).toBeVisible();
+
+  const overflow = await dialog.evaluate(el =>
+    el.scrollWidth > el.clientWidth + 1
+  );
+
+  expect(overflow).toBe(false);
 });
