@@ -368,3 +368,35 @@
   outline-offset: 3px;
   scroll-margin-block: 24px;
 }
+
+
+/* L3: Marketplace contrast */
+.student-app-shell .marketplace-board-toolbar
+.request-priority-filter button {
+  color: var(--student-text);
+}
+
+.student-app-shell .marketplace-board-toolbar
+:is(button, summary):focus-visible {
+  outline: 2px solid var(--student-text);
+  outline-offset: 2px;
+}
+
+
+/* L3: Search control contrast */
+.student-app-shell .marketplace-board-search {
+  border-color: var(--student-text);
+}
+
+.student-app-shell .marketplace-board-search:focus-within {
+  border-color: var(--student-text);
+  box-shadow: inset 0 0 0 2px var(--student-text);
+}
+
+.student-app-shell .marketplace-board-search input::placeholder {
+  color: var(--student-text);
+}
+
+.student-app-shell .board-sort summary {
+  border-color: var(--student-text);
+}

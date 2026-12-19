@@ -15,6 +15,7 @@ import {
 import {
   useEffect,
   useRef,
+  useState,
 } from "react";
 
 import {
@@ -36,6 +37,29 @@ import StudentNotificationCenter from "../components/StudentNotificationCenter";
 
 export default function StudentLayout() {
   const location = useLocation();
+  const mainContentRef = useRef<HTMLElement>(null);
+  const [panoMenuOpen, setPanoMenuOpen] = useState(false);
+  const panoTriggerRef = useRef<HTMLButtonElement>(null);
+  const panoMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!panoMenuOpen) return;
+
+    const closeOutside = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !panoMenuRef.current?.contains(event.target)
+      ) {
+        setPanoMenuOpen(false);
+      }
+    };
+
+    document.addEventListener("pointerdown", closeOutside);
+
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+    };
+  }, [panoMenuOpen]);
 
   const pointerGlowRef =
     useRef<HTMLDivElement | null>(null);
@@ -269,6 +293,21 @@ export default function StudentLayout() {
       data-accent={accent}
       data-motion={motion}
     >
+      <a
+        className="student-skip-link"
+        href="#student-main-content"
+        onClick={(event) => {
+          const main = mainContentRef.current;
+
+          if (!main) return;
+
+          event.preventDefault();
+          main.focus();
+        }}
+      >
+        Ana içeriğe geç
+      </a>
+
       <header className="student-appbar">
         <div className="student-appbar__inner">
           <NavLink
@@ -310,11 +349,28 @@ export default function StudentLayout() {
             </NavLink>
 
             <div
-              className={
-                panoActive
-                  ? "student-nav-menu student-nav-menu--active"
-                  : "student-nav-menu"
-              }
+              ref={panoMenuRef}
+              className={[
+                "student-nav-menu",
+                panoActive ? "student-nav-menu--active" : "",
+                panoMenuOpen ? "student-nav-menu--open" : "",
+              ].filter(Boolean).join(" ")}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && panoMenuOpen) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setPanoMenuOpen(false);
+                  panoTriggerRef.current?.focus();
+                }
+              }}
+              onBlur={(event) => {
+                if (
+                  event.relatedTarget &&
+                  !event.currentTarget.contains(event.relatedTarget)
+                ) {
+                  setPanoMenuOpen(false);
+                }
+              }}
             >
               <button
                 type="button"
@@ -323,7 +379,10 @@ export default function StudentLayout() {
                     ? "student-nav-link student-nav-link--active student-nav-menu__trigger"
                     : "student-nav-link student-nav-menu__trigger"
                 }
-                aria-haspopup="true"
+                ref={panoTriggerRef}
+                aria-expanded={panoMenuOpen}
+                aria-controls="student-pano-dropdown"
+                onClick={() => setPanoMenuOpen(open => !open)}
               >
                 <LayoutGrid size={17} />
 
@@ -335,8 +394,13 @@ export default function StudentLayout() {
                 />
               </button>
 
-              <div className="student-nav-menu__dropdown">
+              <div
+                id="student-pano-dropdown"
+                className="student-nav-menu__dropdown"
+                hidden={!panoMenuOpen}
+              >
                 <NavLink
+                  onClick={() => setPanoMenuOpen(false)}
                   to="/student/marketplace"
                   end
                   className={({ isActive }) =>
@@ -350,6 +414,7 @@ export default function StudentLayout() {
                 </NavLink>
 
                 <NavLink
+                  onClick={() => setPanoMenuOpen(false)}
                   to="/student/note-requests"
                   end
                   className={({ isActive }) =>
@@ -363,6 +428,7 @@ export default function StudentLayout() {
                 </NavLink>
 
                 <NavLink
+                  onClick={() => setPanoMenuOpen(false)}
                   to="/student/note-requests/paused"
                   end
                   className={({ isActive }) =>
@@ -376,6 +442,7 @@ export default function StudentLayout() {
                 </NavLink>
 
                 <NavLink
+                  onClick={() => setPanoMenuOpen(false)}
                   to="/student/note-submissions"
                   end
                   className={({ isActive }) =>
@@ -389,6 +456,7 @@ export default function StudentLayout() {
                 </NavLink>
 
                 <NavLink
+                  onClick={() => setPanoMenuOpen(false)}
                   to="/student/purchases"
                   end
                   className={({ isActive }) =>
@@ -480,7 +548,12 @@ export default function StudentLayout() {
         </div>
       </header>
 
-      <main className="student-app-content">
+      <main
+        id="student-main-content"
+        ref={mainContentRef}
+        className="student-app-content"
+        tabIndex={-1}
+      >
         <div
           ref={pointerGlowRef}
           className="notmark-global-pointer-glow"
