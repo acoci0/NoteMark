@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { useLocation } from "react-router-dom";
 import {
   LayoutGrid,
   CheckCircle2,
@@ -192,6 +193,15 @@ function UploadRequestNote({ text }: { text: string }) {
 export default function StudentMarketplacePage() {
   // NOTMARK_PILOT_D1_E1_E2_D3_20261207
   const { student } = useStudentAuth();
+  const location = useLocation();
+  const notificationRequestId =
+    new URLSearchParams(location.search).get("talep");
+  const notificationNavigation = notificationRequestId
+    ? `${student?.id ?? ""}:${location.key}`
+    : "";
+  const handledNotification = useRef("");
+  const [loadedNavigation, setLoadedNavigation] = useState("");
+  const [unavailableNavigation, setUnavailableNavigation] = useState("");
   const uploadAbortRef = useRef<AbortController | null>(null);
   const [pendingAttempt, setPendingAttempt] = useState<string | null>(null);
   const [confirmedRequests, setConfirmedRequests] = useState<ReadonlyMap<string, number>>(() => new Map());
@@ -320,6 +330,13 @@ export default function StudentMarketplacePage() {
   const [boardError, setBoardError] = useState("");
   const [boardRetry, setBoardRetry] = useState(0);
 
+  // H1: A notification must not be hidden by previous board filters.
+  useEffect(() => {
+    if (!notificationNavigation) return;
+    setPriorityFilter("All");
+    setBoardSearch("");
+  }, [notificationNavigation]);
+
   // A File lives only in component memory, never in local/session storage.
   // Cancel an upload if the authenticated account changes or this page unmounts.
   useEffect(() => {
@@ -354,6 +371,7 @@ export default function StudentMarketplacePage() {
         });
         if (!controller.signal.aborted) {
           setRequests(data);
+          setLoadedNavigation(notificationNavigation);
           const acknowledged = new Set(data.filter((item) => item.hasActiveSubmission).map((item) => item.id));
           const now = Date.now();
           setConfirmedRequests((current) => current.size
@@ -377,7 +395,7 @@ export default function StudentMarketplacePage() {
       window.clearInterval(interval);
       window.removeEventListener("focus", refresh);
     };
-  }, [priorityFilter, boardRetry, student?.id]);
+  }, [priorityFilter, boardRetry, student?.id, notificationNavigation]);
 
   // Remove expired cards from an already-open board at the deadline, independent of polling.
   const [boardTime, setBoardTime] = useState(Date.now);
@@ -410,6 +428,39 @@ export default function StudentMarketplacePage() {
       )
     : activeRequests;
   const displayedRequests = sortBoard(matchingRequests, sortOrder);
+
+  // H1: Resolve only against the current authorized marketplace response.
+  useEffect(() => {
+    if (!notificationRequestId || !notificationNavigation ||
+        loading || boardError || selectedRequest ||
+        priorityFilter !== "All" || boardSearch ||
+        loadedNavigation !== notificationNavigation ||
+        handledNotification.current === notificationNavigation) return;
+
+    const target = activeRequests.find(
+      request => request.id === notificationRequestId
+    );
+
+    if (!target) {
+      handledNotification.current = notificationNavigation;
+      setUnavailableNavigation(notificationNavigation);
+      return;
+    }
+
+    const card = Array.from(
+      grid.current?.querySelectorAll<HTMLElement>("[data-request-id]") ?? []
+    ).find(node => node.dataset.requestId === target.id);
+
+    if (!card) return;
+
+    handledNotification.current = notificationNavigation;
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: "center", behavior: "instant" });
+  }, [
+    notificationRequestId, notificationNavigation,
+    loadedNavigation, loading, boardError, selectedRequest,
+    priorityFilter, boardSearch, activeRequests
+  ]);
 
   // NOTMARK_UNIFIED_NOTIFICATIONS_V17
   // 5 sn görünür + 1,4 sn kaybolma.
@@ -821,6 +872,18 @@ export default function StudentMarketplacePage() {
         </section>
       )}
 
+      {notificationNavigation &&
+        unavailableNavigation === notificationNavigation &&
+        !loading && !boardError && (
+          <section
+            className="note-request-message nm-feedback marketplace-board-error"
+            role="status"
+          >
+            <AlertTriangle size={18} aria-hidden="true" />
+            <p>Bu talep artık görüntülenemiyor. Süresi dolmuş veya erişiminiz dışında olabilir.</p>
+          </section>
+        )}
+
       {pendingOutsideBoard.length > 0 && (
         <section className="marketplace-board-error">
           <h2>Bekleyen PDF gönderimleri</h2>
@@ -889,6 +952,9 @@ export default function StudentMarketplacePage() {
                 className={`marketplace-card${request.spotlightUntil && Date.parse(request.spotlightUntil) > currentTime
                   ? " marketplace-card--spotlight" : ""}`}
                 key={request.id}
+                data-request-id={request.id}
+                tabIndex={-1}
+                aria-label={`${request.courseName} · ${request.topic}`}
               >
                 <div className="marketplace-listing__header">
                   <div className="marketplace-card__icon" aria-hidden="true">
