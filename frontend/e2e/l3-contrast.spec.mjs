@@ -125,6 +125,183 @@ async function setup(page, options = {}) {
 
 
 
+
+async function renderedContrast(locator, color, kind) {
+  await locator.scrollIntoViewIfNeeded();
+
+  const image = await locator.screenshot({
+    animations: 'disabled',
+    scale: 'css'
+  });
+
+  return locator.evaluate(async (el, { png, color, kind }) => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + png;
+    await img.decode();
+
+    const canvas = document.createElement('canvas');
+    canvas.width = img.width;
+    canvas.height = img.height;
+
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+
+    const pixel = (x, y) =>
+      Array.from(ctx.getImageData(x, y, 1, 1).data);
+
+    const swatch = document.createElement('canvas');
+    swatch.width = swatch.height = 1;
+    const sc = swatch.getContext('2d');
+    sc.fillStyle = color;
+    sc.fillRect(0, 0, 1, 1);
+    const fg = Array.from(sc.getImageData(0, 0, 1, 1).data);
+
+    const lum = rgb => rgb.slice(0, 3)
+      .map(v => v / 255)
+      .map(v => v <= .04045
+        ? v / 12.92
+        : ((v + .055) / 1.055) ** 2.4)
+      .reduce((a, v, i) =>
+        a + v * [.2126, .7152, .0722][i], 0);
+
+    const ratio = (a, b) =>
+      (Math.max(lum(a), lum(b)) + .05) /
+      (Math.min(lum(a), lum(b)) + .05);
+
+    const values = [];
+    const w = canvas.width;
+    const h = canvas.height;
+
+    if (w < 12 || h < 12) {
+      throw new Error('Insufficient screenshot area');
+    }
+
+    for (const fraction of [.25, .5, .75]) {
+      const x = Math.floor(w * fraction);
+
+      for (const y of [4, h - 5]) {
+        const bg = pixel(x, y);
+
+        if (kind === 'border') {
+          values.push(ratio(
+            pixel(x, y === 4 ? 0 : h - 1), bg
+          ));
+        } else {
+          const mixed = fg.slice(0, 3).map(
+            (v, i) => v * fg[3] / 255 +
+              bg[i] * (1 - fg[3] / 255)
+          );
+          values.push(ratio(mixed, bg));
+        }
+      }
+    }
+
+    return Math.min(...values);
+  }, {
+    png: image.toString('base64'),
+    color,
+    kind
+  });
+}
+
+
+async function renderedBorderContrast(locator) {
+  await locator.scrollIntoViewIfNeeded();
+
+  const page = locator.page();
+  const box = await locator.boundingBox();
+
+  if (!box) throw new Error('Missing control bounds');
+
+  const viewport = page.viewportSize();
+  const x = Math.ceil(box.x + box.width / 2);
+  const y = Math.floor(box.y);
+
+  if (y < 4 || y + 5 >= viewport.height)
+    throw new Error('Border sampling outside viewport');
+
+  const image = await page.screenshot({
+    clip: { x: x - 5, y: y - 4, width: 11, height: 10 },
+    scale: 'css',
+    animations: 'disabled'
+  });
+
+  return page.evaluate(async png => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + png;
+    await img.decode();
+
+    const canvas = document.createElement('canvas');
+    canvas.width = img.width;
+    canvas.height = img.height;
+
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+
+    const pixel = (x, y) =>
+      Array.from(ctx.getImageData(x, y, 1, 1).data)
+        .slice(0, 3);
+
+    const lum = rgb => rgb
+      .map(v => v / 255)
+      .map(v => v <= .04045
+        ? v / 12.92
+        : ((v + .055) / 1.055) ** 2.4)
+      .reduce((a, v, i) =>
+        a + v * [.2126, .7152, .0722][i], 0);
+
+    const ratio = (a, b) =>
+      (Math.max(lum(a), lum(b)) + .05) /
+      (Math.min(lum(a), lum(b)) + .05);
+
+    const values = [];
+
+    for (let x = 2; x <= 8; x++) {
+      const outside = pixel(x, 1);
+      const inside = pixel(x, 8);
+
+      values.push(Math.max(
+        ...[3, 4, 5].map(y => Math.min(
+          ratio(pixel(x, y), outside),
+          ratio(pixel(x, y), inside)
+        ))
+      ));
+    }
+
+    return Math.min(...values);
+  }, image.toString('base64'));
+}
+
+
+async function checkFocus(locator, label) {
+  await locator.scrollIntoViewIfNeeded();
+  await locator.focus();
+  await expect(locator).toBeFocused();
+
+  const state = await locator.evaluate(el => {
+    const css = getComputedStyle(el);
+    return {
+      visible: el.matches(':focus-visible'),
+      style: css.outlineStyle,
+      width: parseFloat(css.outlineWidth),
+      shadow: css.boxShadow
+    };
+  });
+
+  expect.soft(state.visible, label).toBe(true);
+
+  expect.soft(
+    (state.style !== 'none' && state.width >= 2) ||
+    state.shadow !== 'none',
+    label + ' focus indicator'
+  ).toBe(true);
+
+  console.log('L3 FOCUS', label, JSON.stringify(state));
+  const contrast = await measure(locator, label + ' odak', 'outline');
+  expect.soft(contrast.ratio, label + ' focus contrast')
+    .toBeGreaterThanOrEqual(3);
+}
+
 async function measure(locator, label, kind = 'text') {
   await expect(locator).toBeVisible();
 
@@ -248,6 +425,14 @@ async function measure(locator, label, kind = 'text') {
   if (!result.limitations.length) {
     expect.soft(result.ratio, label)
       .toBeGreaterThanOrEqual(minimum);
+  } else {
+    const sampled = kind === 'border'
+      ? await renderedBorderContrast(locator)
+      : await renderedContrast(locator, result.color, kind);
+    console.log('L3 PIXEL SAMPLE', label,
+      sampled.toFixed(3) + ':1');
+    expect.soft(sampled, label + ' pixel sample')
+      .toBeGreaterThanOrEqual(minimum);
   }
 
   return result;
@@ -256,6 +441,7 @@ async function measure(locator, label, kind = 'text') {
 for (const theme of ['light', 'dark']) {
   for (const accent of ['yellow', 'purple', 'blue', 'green']) {
     test(`L3 ${theme}/${accent}`, async ({ page }) => {
+      test.setTimeout(120000);
       await setup(page);
 
       await page.addInitScript(({ theme, accent }) => {
@@ -276,7 +462,10 @@ for (const theme of ['light', 'dark']) {
         name: 'Pano', exact: true
       });
 
-      await pano.click();
+      await page.keyboard.press('Tab');
+      await pano.focus();
+      await pano.press('Enter');
+      await expect(pano).toHaveAttribute('aria-expanded', 'true');
 
       const links = page.locator('.student-nav-menu__item');
 
@@ -284,16 +473,21 @@ for (const theme of ['light', 'dark']) {
 
       for (const link of await links.all()) {
         await measure(link, `Pano ${await link.innerText()}`);
+        await checkFocus(link, `Pano ${await link.innerText()}`);
+
       }
 
-      await pano.click();
-
+      await pano.focus();
+      await pano.press('Escape');
+      await expect(pano).toHaveAttribute('aria-expanded', 'false');
       const filters = page.locator(
         '.marketplace-board-toolbar .request-priority-filter button'
       );
 
       for (const button of await filters.all()) {
         await measure(button, `Filtre ${await button.innerText()}`);
+        await checkFocus(button, `Filtre ${await button.innerText()}`);
+
       }
 
       const selected = filters.filter({
@@ -327,6 +521,8 @@ for (const theme of ['light', 'dark']) {
 
       await measure(sort, 'Sıralama metni');
       await measure(sort, 'Sıralama kenarlığı', 'border');
+      await checkFocus(sort, 'Sıralama');
+
 
       await sort.click();
 
@@ -362,6 +558,8 @@ for (const theme of ['light', 'dark']) {
           await measure(control, `Form ${info.text}`);
         } else if (info.border > 0) {
           await measure(control, `Form sınırı ${info.text}`, 'border');
+          await checkFocus(control, `Form ${info.text}`);
+
         }
       }
     });

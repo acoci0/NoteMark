@@ -42267,3 +42267,16 @@ button:focus-visible {
   outline: 2px solid var(--student-text) !important;
   outline-offset: 2px;
 }
+
+/* L3: Request publication button text contrast */
+#root .student-app-shell[data-theme]
+.note-request-page .note-request-submit:enabled {
+  color: var(--student-text) !important;
+}
+
+/* L3: Dark theme text input contrast */
+#root .student-app-shell[data-theme="dark"]
+.note-request-page .note-request-panel
+.note-request-field input[type="text"]:enabled {
+  border-color: var(--student-text) !important;
+}
