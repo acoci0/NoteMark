@@ -24997,10 +24997,7 @@ body {
     opacity 160ms ease;
 }
 
-.student-nav-menu:hover
-.student-nav-menu__chevron,
-.student-nav-menu:focus-within
-.student-nav-menu__chevron {
+.student-nav-menu--open .student-nav-menu__chevron {
   transform: rotate(180deg);
   opacity: 1;
 }
@@ -25063,10 +25060,7 @@ body {
   height: 10px;
 }
 
-.student-nav-menu:hover
-.student-nav-menu__dropdown,
-.student-nav-menu:focus-within
-.student-nav-menu__dropdown {
+.student-nav-menu--open .student-nav-menu__dropdown {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -25146,10 +25140,7 @@ body {
 
 /* Pano açıldığı zaman trigger glow alanı kesilmesin */
 
-.student-nav-menu:hover
-.student-nav-menu__trigger,
-.student-nav-menu:focus-within
-.student-nav-menu__trigger {
+.student-nav-menu--open .student-nav-menu__trigger {
   position: relative;
   z-index: 2;
 }
@@ -25175,10 +25166,7 @@ body {
       translate(0, 7px);
   }
 
-  .student-nav-menu:hover
-  .student-nav-menu__dropdown,
-  .student-nav-menu:focus-within
-  .student-nav-menu__dropdown {
+  .student-nav-menu--open .student-nav-menu__dropdown {
     transform:
       translate(0, 5px);
   }
@@ -25220,10 +25208,7 @@ body {
   transition: transform .16s ease;
 }
 
-.student-nav-menu:hover
-.student-nav-menu__chevron,
-.student-nav-menu:focus-within
-.student-nav-menu__chevron {
+.student-nav-menu--open .student-nav-menu__chevron {
   transform: rotate(180deg);
 }
 
@@ -25266,10 +25251,7 @@ body {
   height: 11px;
 }
 
-.student-nav-menu:hover
-.student-nav-menu__dropdown,
-.student-nav-menu:focus-within
-.student-nav-menu__dropdown {
+.student-nav-menu--open .student-nav-menu__dropdown {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -42219,4 +42201,82 @@ button:focus-visible {
 .student-notification-toolbar button:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: -2px;
+}
+
+
+/* L1: Explicit navigation disclosure state. */
+.student-nav-menu__dropdown[hidden] {
+  display: none !important;
+}
+
+
+/* L2: Keyboard-accessible skip navigation. */
+.student-skip-link {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 10000;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+  padding: 12px 18px;
+  border: 2px solid #ffffff;
+  border-radius: 10px;
+  background: #14213d;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  text-decoration: none;
+  transform: translateY(calc(-100% - 24px));
+}
+
+.student-skip-link:focus {
+  transform: none;
+  outline: 3px solid #2563eb;
+  outline-offset: 3px;
+}
+
+#student-main-content:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+
+/* L3: Navigation contrast */
+.student-app-shell .student-nav-menu__item,
+.student-app-shell .student-nav-menu__item:hover,
+.student-app-shell .student-nav-menu__item--active {
+  color: var(--student-text);
+}
+
+.student-app-shell .student-nav-menu__item:focus-visible {
+  outline: 2px solid var(--student-text);
+  outline-offset: -3px;
+}
+
+
+/* L3: Request form control contrast */
+#root .student-app-shell[data-theme] .note-request-page
+.note-request-panel .note-request-field
+:is(input, select, textarea):enabled {
+  border-color: color-mix(in srgb, var(--student-text) 60%, transparent) !important;
+}
+
+#root .student-app-shell[data-theme] .note-request-page
+.note-request-field :is(input, select, textarea):enabled:focus-visible {
+  outline: 2px solid var(--student-text) !important;
+  outline-offset: 2px;
+}
+
+/* L3: Request publication button text contrast */
+#root .student-app-shell[data-theme]
+.note-request-page .note-request-submit:enabled {
+  color: var(--student-text) !important;
+}
+
+/* L3: Dark theme text input contrast */
+#root .student-app-shell[data-theme="dark"]
+.note-request-page .note-request-panel
+.note-request-field :is(input[type="text"], select):enabled {
+  border-color: var(--student-text) !important;
 }
