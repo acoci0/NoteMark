@@ -360,3 +360,11 @@
   text-decoration: underline;
   cursor: pointer;
 }
+
+
+/* H1: Visible focus after notification navigation. */
+.marketplace-card[data-request-id]:focus {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+  scroll-margin-block: 24px;
+}

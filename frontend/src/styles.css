@@ -42146,3 +42146,77 @@ button:focus-visible {
     border-radius: 12px;
   }
 }
+
+
+/* H2: Student notification category selector. */
+.student-notification-categories {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid currentColor;
+  border-bottom-color: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.student-notification-categories button {
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 6px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.student-notification-categories button:hover {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.student-notification-categories button[aria-pressed="true"] {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  border-color: color-mix(in srgb, currentColor 25%, transparent);
+}
+
+.student-notification-categories button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+
+/* H3: Accessible notification states. */
+.student-notification-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.student-notification-category-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.student-notification-unread-label {
+  display: inline-block;
+  padding: 3px 6px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.student-notification-item:focus-visible,
+.student-notification-toolbar button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}

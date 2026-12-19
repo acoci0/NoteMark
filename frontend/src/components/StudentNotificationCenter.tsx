@@ -36,6 +36,8 @@ type NotificationKind =
   | "submission"
   | "verification";
 
+type NotificationCategory = "personal" | "department";
+
 type NotificationLevel =
   | "info"
   | "success"
@@ -54,6 +56,14 @@ type StudentNotification = {
 const POLL_INTERVAL = 60_000;
 const HISTORY_DAYS = 60;
 const MAX_ITEMS = 40;
+
+function notificationCategory(
+  item: StudentNotification
+): NotificationCategory {
+  return item.id.startsWith("request:")
+    ? "department"
+    : "personal";
+}
 
 function isRecent(value: string): boolean {
   const timestamp = Date.parse(value);
@@ -146,7 +156,7 @@ function buildNotifications(
         `${request.courseName} · ${request.topic} · ` +
         `${request.universityName} / ${request.departmentName}`,
       createdAt: request.createdAt,
-      targetPath: "/student/marketplace",
+      targetPath: `/student/marketplace?talep=${encodeURIComponent(request.id)}`,
     });
   }
 
@@ -251,13 +261,20 @@ function buildNotifications(
     });
   }
 
-  return notifications
-    .sort(
-      (a, b) =>
-        Date.parse(b.createdAt) -
-        Date.parse(a.createdAt)
-    )
-    .slice(0, MAX_ITEMS);
+  const sorted = notifications.sort(
+    (a, b) =>
+      Date.parse(b.createdAt) -
+      Date.parse(a.createdAt)
+  );
+
+  return [
+    ...sorted.filter(item =>
+      notificationCategory(item) === "personal"
+    ).slice(0, MAX_ITEMS),
+    ...sorted.filter(item =>
+      notificationCategory(item) === "department"
+    ).slice(0, MAX_ITEMS),
+  ];
 }
 
 function NotificationIcon({
@@ -302,6 +319,9 @@ export default function StudentNotificationCenter({
     `notmark_student_notifications_v13_${studentId}`;
 
   const [open, setOpen] = useState(false);
+
+  const [category, setCategory] =
+    useState<NotificationCategory>("personal");
 
   const [loading, setLoading] = useState(true);
 
@@ -506,6 +526,13 @@ export default function StudentNotificationCenter({
     };
   }, [open]);
 
+  const visibleItems = useMemo(
+    () => items.filter(item =>
+      notificationCategory(item) === category
+    ),
+    [items, category]
+  );
+
   const unreadCount = useMemo(
     () =>
       items.filter(
@@ -513,6 +540,20 @@ export default function StudentNotificationCenter({
       ).length,
     [items, readIds]
   );
+
+  const personalUnreadCount = items.filter(
+    item => notificationCategory(item) === "personal" &&
+      !readIds.has(item.id)
+  ).length;
+
+  const departmentUnreadCount = items.filter(
+    item => notificationCategory(item) === "department" &&
+      !readIds.has(item.id)
+  ).length;
+
+  const visibleUnreadCount = category === "personal"
+    ? personalUnreadCount
+    : departmentUnreadCount;
 
   const saveReadIds = (next: Set<string>) => {
     const values = Array.from(next).slice(-1000);
@@ -532,7 +573,7 @@ export default function StudentNotificationCenter({
   const markAllAsRead = () => {
     const next = new Set(readIds);
 
-    for (const item of items) {
+    for (const item of visibleItems) {
       next.add(item.id);
     }
 
@@ -586,7 +627,10 @@ export default function StudentNotificationCenter({
 
           setOpen(next);
 
-          if (next) void load();
+          if (next) {
+            setCategory("personal");
+            void load();
+          }
         }}
       >
         <Bell size={19} />
@@ -655,16 +699,55 @@ export default function StudentNotificationCenter({
             </div>
           </header>
 
+          <div
+            className="student-notification-categories"
+            role="group"
+            aria-label="Bildirim kategorileri"
+          >
+            <button
+              type="button"
+              aria-pressed={category === "personal"}
+              onClick={() => setCategory("personal")}
+            >
+              Kişisel bildirimler
+              {personalUnreadCount > 0 && (
+                <span className="student-notification-category-count">
+                  {" · "}{personalUnreadCount}
+                  <span className="student-notification-sr-only">
+                    {" okunmamış"}
+                  </span>
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              aria-pressed={category === "department"}
+              onClick={() => setCategory("department")}
+            >
+              Bölüm duyuruları
+              {departmentUnreadCount > 0 && (
+                <span className="student-notification-category-count">
+                  {" · "}{departmentUnreadCount}
+                  <span className="student-notification-sr-only">
+                    {" okunmamış"}
+                  </span>
+                </span>
+              )}
+            </button>
+          </div>
+
           <div className="student-notification-toolbar">
             <span>Son 60 gündeki işlemler</span>
 
-            {unreadCount > 0 && (
+            {visibleUnreadCount > 0 && (
               <button
                 type="button"
                 onClick={markAllAsRead}
               >
-                <CheckCheck size={15} />
-                Tümünü okundu say
+                <CheckCheck size={15} aria-hidden="true" />
+                {category === "personal"
+                    ? "Kişisel bildirimleri okundu say"
+                    : "Bölüm duyurularını okundu say"}
               </button>
             )}
           </div>
@@ -694,9 +777,9 @@ export default function StudentNotificationCenter({
                 Güncel kayıtlar getiriliyor.
               </span>
             </div>
-          ) : items.length > 0 ? (
+          ) : visibleItems.length > 0 ? (
             <div className="student-notification-list">
-              {items.map((item) => {
+              {visibleItems.map((item) => {
                 const unread =
                   !readIds.has(item.id);
 
@@ -743,7 +826,9 @@ export default function StudentNotificationCenter({
                       </time>
 
                       {unread && (
-                        <i aria-hidden="true" />
+                        <span className="student-notification-unread-label">
+                            Okunmadı
+                          </span>
                       )}
                     </span>
                   </button>
