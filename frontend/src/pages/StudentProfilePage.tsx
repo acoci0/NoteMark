@@ -353,12 +353,16 @@ export default function StudentProfilePage() {
               "/analytics/active-students"
             );
 
-          if (!cancelled) {
+          const count = data?.activeCount;
+
+          if (
+            !cancelled &&
+            typeof count === "number" &&
+            Number.isSafeInteger(count) &&
+            count >= 0
+          ) {
             setActiveStudentCount(
-              Math.max(
-                1,
-                data.activeCount
-              )
+              Math.max(1, count)
             );
           }
         } catch {
@@ -1999,7 +2003,7 @@ export default function StudentProfilePage() {
         </div>
       <header className="student-profile-header">
         <div
-          className="student-profile-live-users"
+          className="student-profile-live-users nm-online-desktop"
           title="Son 90 saniyede aktif öğrenci oturumları"
           aria-live="polite"
         >
@@ -2044,7 +2048,34 @@ export default function StudentProfilePage() {
             merkezden yönetin.
           </p>
 
-          <StudentAccountStatus />
+          <div className="nm-profile-status-group">
+            <div
+          className="student-profile-live-users nm-online-mobile"
+          title="Son 90 saniyede aktif öğrenci oturumları"
+          aria-live="polite"
+        >
+          <span
+            className="student-profile-live-users__dot"
+            aria-hidden="true"
+          />
+
+          <span className="student-profile-live-users__live">
+            CANLI
+          </span>
+
+          <span className="student-profile-live-users__label">
+            Çevrimiçi Kullanıcı:
+          </span>
+
+          <strong
+            key={activeStudentCount}
+            className="student-profile-live-users__count"
+          >
+            {activeStudentCount}
+          </strong>
+        </div>
+            <StudentAccountStatus />
+          </div>
 
         </div>
 
@@ -2130,9 +2161,10 @@ export default function StudentProfilePage() {
             </h2>
 
             <p>
-              Onaylanan her bölüm
+              <span className="nm-university-guidance-desktop">Onaylanan her bölüm
               NotMark içerisinde ayrı
-              akademik yetki sağlar.
+              akademik yetki sağlar.</span>
+<span className="nm-university-guidance-mobile">Her onaylı bölüm ayrı akademik yetki sağlar.</span>
             </p>
           </div>
 
@@ -3034,8 +3066,8 @@ function VerificationCard({
   const label = approved ? "Doğrulandı" : rejected ? "Reddedildi" : "İncelemede";
 
   const bubble = useRef<HTMLButtonElement>(null);
-  const description = approved ? "doğrulanmış belge"
-    : rejected ? "reddedilmiş belge" : "belgeniz kontrol ediliyor";
+  const description = approved ? "Doğrulanmış Belge"
+    : rejected ? "Reddedilmiş Belge" : "Belgeniz Kontrol Ediliyor";
 
   const dismiss = useCallback(() => {
     setExpanded(false);
@@ -3048,30 +3080,64 @@ function VerificationCard({
     const card = anchor?.closest("article");
     if (!expanded || !anchor || !tip || !card) return;
 
-    // Render outside the clipped card. Prefer the space above the entire card.
+    // Anchor the portal bubble directly to the status icon.
     const position = () => {
-      const rect = card.getBoundingClientRect();
       const button = anchor.getBoundingClientRect();
       const viewport = window.visualViewport;
       const left = viewport?.offsetLeft ?? 0;
       const top = viewport?.offsetTop ?? 0;
       const width = viewport?.width ?? window.innerWidth;
       const height = viewport?.height ?? window.innerHeight;
-      if (!button.width || button.bottom < top || button.top > top + height) {
+
+      if (
+        !button.width ||
+        button.bottom < top ||
+        button.top > top + height
+      ) {
         setExpanded(false);
         return;
       }
-      const gap = 8;
-      tip.style.maxWidth = Math.max(1, width - gap * 2) + "px";
-      const above = rect.top - gap - tip.offsetHeight;
-      const limit = top + height - tip.offsetHeight - gap;
-      const below = rect.bottom + gap;
-      const y = above >= top + gap ? above
-        : below <= limit ? below : button.bottom + gap;
-      tip.style.top = Math.max(top + gap, Math.min(y, limit)) + "px";
-      tip.style.left = Math.max(left + gap,
-        Math.min(rect.right, left + width - gap) - tip.offsetWidth) + "px";
+
+      const margin = 8;
+      const gap = 7;
+
+      tip.style.maxWidth =
+        Math.max(1, width - margin * 2) + "px";
+
+      const center = button.left + button.width / 2;
+      const tipWidth = tip.offsetWidth;
+      const tipHeight = tip.offsetHeight;
+
+      const x = Math.max(
+        left + margin,
+        Math.min(
+          center - tipWidth / 2,
+          left + width - margin - tipWidth
+        )
+      );
+
+      const above = button.top - tipHeight - gap;
+      const below = button.bottom + gap;
+
+      const placeAbove =
+        above >= top + margin ||
+        below + tipHeight > top + height - margin;
+
+      const y = placeAbove ? above : below;
+
+      tip.dataset.placement = placeAbove ? "above" : "below";
+      tip.style.left = x + "px";
+      tip.style.top = Math.max(
+        top + margin,
+        Math.min(y, top + height - tipHeight - margin)
+      ) + "px";
+
+      tip.style.setProperty(
+        "--verification-arrow-x",
+        Math.max(8, Math.min(center - x, tipWidth - 8)) + "px"
+      );
     };
+
     const outside = (event: Event) => {
       const path = event.composedPath();
       if (!path.includes(anchor) && !path.includes(tip)) {

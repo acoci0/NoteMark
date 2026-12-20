@@ -55,6 +55,9 @@ async function setup(page, { board, upload, create, attempts } = {}) {
     if (pathname.endsWith(`/student/note-requests/${created.id}`)) return body(route, created);
     if (pathname.includes('/student/note-requests/progress')) return body(route, []);
     if (pathname.endsWith('/student/note-requests/mine')) return body(route, [created]);
+    if (pathname.endsWith('/analytics/active-students')) {
+      return body(route, { activeCount: 7 });
+    }
     if (pathname.endsWith('/analytics/visits')) return body(route, { ok: true });
     return body(route, []);
   });
@@ -185,6 +188,91 @@ for (const theme of ['light', 'dark']) {
         await expect(shell).toHaveAttribute('data-theme', theme);
         await expect(shell).toHaveAttribute('data-accent', accent);
 
+
+        // NM75_NAV_UNI_ACCEPTANCE
+
+        if (width <= 650) {
+          const nav = page.locator('.student-main-nav');
+
+          await expect(nav).toBeVisible();
+
+          const links = nav.locator('.student-nav-link');
+
+          await expect(links).toHaveCount(4);
+
+          const layout = await links.evaluateAll(nodes =>
+            nodes.map(node => {
+              const r = node.getBoundingClientRect();
+
+              return {
+                text: node.textContent.trim(),
+                x: r.x,
+                y: r.y,
+                width: r.width,
+                height: r.height
+              };
+            })
+          );
+
+          expect(layout[0].text).toContain('Hesabım');
+          expect(layout[1].text).toContain('Pano');
+          expect(layout[2].text).toContain('Finans');
+          expect(layout[3].text).toContain('Not İste');
+
+          for (const item of layout) {
+            expect(Math.abs(item.y - layout[0].y))
+              .toBeLessThanOrEqual(1);
+
+            expect(Math.abs(item.height - layout[0].height))
+              .toBeLessThanOrEqual(1);
+
+            expect(item.height).toBeGreaterThanOrEqual(44);
+          }
+
+          for (let i = 1; i < layout.length; i++) {
+            expect(layout[i].x)
+              .toBeGreaterThanOrEqual(
+                layout[i - 1].x + layout[i - 1].width - 1
+              );
+          }
+
+          const scroll = await nav.evaluate(el => {
+            const style = getComputedStyle(el);
+            const initial = el.scrollLeft;
+            const max = el.scrollWidth - el.clientWidth;
+
+            el.scrollLeft = max;
+
+            const result = {
+              overflow: style.overflowX,
+              wrap: style.flexWrap,
+              max,
+              actual: el.scrollLeft
+            };
+
+            el.scrollLeft = initial;
+
+            return result;
+          });
+
+          expect(scroll.overflow).toBe('auto');
+          expect(scroll.wrap).toBe('nowrap');
+
+          if (width === 320) {
+            expect(scroll.max).toBeGreaterThan(0);
+          }
+
+          if (scroll.max > 1) {
+            expect(scroll.actual)
+              .toBeGreaterThanOrEqual(scroll.max - 1);
+          }
+
+          expect(await page.evaluate(() =>
+            document.documentElement.scrollWidth <=
+            window.innerWidth + 1
+          )).toBe(true);
+        }
+
         const verificationCard =
           page.locator('.student-verification-card').first();
 
@@ -195,6 +283,60 @@ for (const theme of ['light', 'dark']) {
           ).first();
 
           await tab.click();
+        }
+
+
+        const mobileGuidance = page.locator(
+          '.nm-university-guidance-mobile'
+        );
+
+        const desktopGuidance = page.locator(
+          '.nm-university-guidance-desktop'
+        );
+
+        if (width <= 650) {
+          await expect(mobileGuidance).toBeVisible();
+          await expect(desktopGuidance).toBeHidden();
+
+          await expect(mobileGuidance).toHaveText(
+            'Her onaylı bölüm ayrı akademik yetki sağlar.'
+          );
+
+          const geometry = await mobileGuidance.evaluate(el => {
+            const style = getComputedStyle(el);
+            const range = document.createRange();
+
+            range.selectNodeContents(el);
+
+            const text = range.getBoundingClientRect();
+            const box = el.getBoundingClientRect();
+
+            return {
+              fits: text.left >= box.left - 1 &&
+                    text.right <= box.right + 1,
+              textHeight: text.height,
+              lineHeight: parseFloat(style.lineHeight),
+              opacity: parseFloat(style.opacity),
+              fontSize: parseFloat(style.fontSize),
+              nowrap: style.whiteSpace
+            };
+          });
+
+          expect(geometry.fits).toBe(true);
+          expect(geometry.textHeight)
+            .toBeLessThanOrEqual(geometry.lineHeight + 2);
+
+          expect(geometry.nowrap).toBe('nowrap');
+          expect(geometry.opacity).toBeLessThan(1);
+          expect(geometry.fontSize).toBeGreaterThanOrEqual(10);
+
+        } else {
+          await expect(mobileGuidance).toBeHidden();
+          await expect(desktopGuidance).toBeVisible();
+
+          await expect(desktopGuidance).toHaveText(
+            'Onaylanan her bölüm NotMark içerisinde ayrı akademik yetki sağlar.'
+          );
         }
 
         const badge = verificationCard.locator('.nm-compact-status--verified');
@@ -211,7 +353,7 @@ for (const theme of ['light', 'dark']) {
           for (const action of ['close', 'outside', 'escape']) {
             await trigger.click();
             await expect(bubble).toBeVisible();
-            await expect(bubble).toHaveText('doğrulanmış belge');
+            await expect(bubble).toHaveText('Doğrulanmış Belge');
             await expect(trigger).toHaveAttribute('aria-expanded', 'true');
             await expect(guidance).toBeHidden();
             const after = await verificationCard.boundingBox();
@@ -348,5 +490,317 @@ for (const theme of ['light', 'dark']) {
         )).toBe(true);
       });
     }
+  }
+}
+
+
+// NM75_BUBBLE_ACCEPTANCE
+
+for (const theme of ['light', 'dark']) {
+  for (const width of [320, 375, 390, 414]) {
+    for (const [status, description] of [
+      ['Approved', 'Doğrulanmış Belge'],
+      ['Pending', 'Belgeniz Kontrol Ediliyor'],
+      ['Rejected', 'Reddedilmiş Belge']
+    ]) {
+      test(`NM75-BAL ${theme}/${width}/${status}`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await setup(page);
+
+        await page.addInitScript(({ theme }) => {
+          localStorage.setItem(
+            'notmark_student_appearance_v1',
+            JSON.stringify({
+              theme,
+              accent: 'blue',
+              motion: 'off'
+            })
+          );
+        }, { theme });
+
+        await page.route(
+          url => url.pathname.startsWith('/api/') &&
+                 url.pathname.endsWith('/student/verifications'),
+          route => route.request().method() === 'OPTIONS'
+            ? route.fulfill({
+                status: 204,
+                headers: corsHeaders
+              })
+            : body(route, [{
+                ...verification[0],
+                status,
+                documentIssueDate: '2026-12-01T00:00:00Z',
+                expiresAt: '2027-12-01T00:00:00Z'
+              }])
+        );
+
+        await page.goto('/student/profile');
+
+        const card = page.locator('.student-verification-card').first();
+
+        if (!(await card.isVisible())) {
+          await page.getByText(
+            'Üniversite Doğrulamalarım',
+            { exact: true }
+          ).first().click();
+        }
+
+        const trigger = card.locator('.verification-toggle');
+        const bubble = page.locator('.verification-bubble');
+
+        await expect(trigger).toBeVisible();
+        await trigger.scrollIntoViewIfNeeded();
+
+        const before = await card.boundingBox();
+
+        await trigger.click();
+
+        await expect(bubble).toBeVisible();
+        await expect(bubble).toHaveText(description);
+        await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+        const anchor = await trigger.boundingBox();
+
+        const geometry = await bubble.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          const arrow = getComputedStyle(el, '::after');
+
+          return {
+            x: r.x,
+            y: r.y,
+            width: r.width,
+            height: r.height,
+            placement: el.dataset.placement,
+            arrowX: parseFloat(arrow.left),
+            arrowWidth: parseFloat(arrow.width),
+            arrowContent: arrow.content
+          };
+        });
+
+        expect(geometry.x).toBeGreaterThanOrEqual(0);
+        expect(geometry.x + geometry.width)
+          .toBeLessThanOrEqual(width + 1);
+
+        expect(geometry.y).toBeGreaterThanOrEqual(0);
+        expect(geometry.y + geometry.height)
+          .toBeLessThanOrEqual(901);
+
+        expect(['above', 'below']).toContain(geometry.placement);
+        expect(geometry.arrowContent).not.toBe('none');
+        expect(geometry.arrowWidth).toBeGreaterThan(0);
+
+        const arrowCenter = geometry.x + geometry.arrowX;
+        const anchorCenter = anchor.x + anchor.width / 2;
+
+        expect(Math.abs(arrowCenter - anchorCenter))
+          .toBeLessThanOrEqual(4);
+
+        const gap = geometry.placement === 'above'
+          ? anchor.y - (geometry.y + geometry.height)
+          : geometry.y - (anchor.y + anchor.height);
+
+        expect(gap).toBeGreaterThanOrEqual(0);
+        expect(gap).toBeLessThanOrEqual(10);
+
+        const after = await card.boundingBox();
+
+        expect(Math.abs(after.height - before.height))
+          .toBeLessThanOrEqual(1);
+
+        expect(Math.abs(after.width - before.width))
+          .toBeLessThanOrEqual(1);
+
+        await page.keyboard.press('Escape');
+
+        await expect(bubble).toHaveCount(0);
+        await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      });
+    }
+  }
+}
+
+
+// NM75_FORM_ACCEPTANCE
+
+for (const theme of ['light', 'dark']) {
+  for (const accent of ['blue', 'green', 'purple', 'yellow']) {
+    for (const width of [320, 375, 390, 414]) {
+      test(`NM75-FORM ${theme}/${accent}/${width}`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await setup(page);
+
+        await page.addInitScript(({ theme, accent }) => {
+          localStorage.setItem(
+            'notmark_student_appearance_v1',
+            JSON.stringify({ theme, accent, motion: 'off' })
+          );
+        }, { theme, accent });
+
+        await page.goto('/student/profile');
+
+        const form = page.locator(
+          'form.student-verification-form'
+        );
+
+        const openForm = page.getByRole('button', {
+          name: 'Yeni üniversite ekle',
+          exact: true
+        });
+
+        await expect(openForm).toBeVisible();
+        await expect(openForm).toBeEnabled();
+        await openForm.click();
+
+        await expect(page.getByRole('button', {
+          name: 'Formu kapat',
+          exact: true
+        })).toBeVisible();
+
+        await expect(form).toBeVisible();
+
+        const controls = form.locator(
+          '.university-autocomplete__control, ' +
+          'input[type="date"], input[type="file"]'
+        );
+
+        await expect(controls).toHaveCount(5);
+
+        const fields = await controls.evaluateAll(nodes =>
+          nodes.map(el => {
+            const r = el.getBoundingClientRect();
+            const s = getComputedStyle(el);
+
+            return {
+              x: r.x,
+              y: r.y,
+              width: r.width,
+              height: r.height,
+              radius: s.borderTopLeftRadius,
+              border: s.borderTopColor,
+              borderWidth: parseFloat(s.borderTopWidth)
+            };
+          })
+        );
+
+        for (const field of fields) {
+          expect(field.width).toBeGreaterThan(0);
+
+          expect(Math.abs(field.width - fields[0].width))
+            .toBeLessThanOrEqual(1);
+
+          expect(Math.abs(field.height - fields[0].height))
+            .toBeLessThanOrEqual(1);
+
+          expect(Math.abs(field.x - fields[0].x))
+            .toBeLessThanOrEqual(1);
+
+          expect(Math.abs(field.height - 50))
+            .toBeLessThanOrEqual(1);
+
+          expect(field.radius).toBe(fields[0].radius);
+          expect(field.borderWidth).toBeGreaterThan(0);
+
+          expect(field.x).toBeGreaterThanOrEqual(0);
+
+          expect(field.x + field.width)
+            .toBeLessThanOrEqual(width + 1);
+        }
+
+        for (let i = 1; i < fields.length; i++) {
+          expect(fields[i].y)
+            .toBeGreaterThanOrEqual(
+              fields[i - 1].y + fields[i - 1].height
+            );
+        }
+
+        const date = form.locator('input[type="date"]');
+        const file = form.locator('input[type="file"]');
+
+        await expect(date).toBeVisible();
+        await expect(file).toBeVisible();
+
+        const limits = await date.evaluate(el => ({
+          min: el.min,
+          max: el.max,
+          required: el.required
+        }));
+
+        expect(limits.min).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+        expect(limits.max).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+        expect(limits.required).toBe(true);
+
+        const days = (
+          Date.parse(limits.max) - Date.parse(limits.min)
+        ) / 86400000;
+
+        expect(days).toBe(30);
+
+        await expect(file).toHaveAttribute(
+          'accept', /pdf/i
+        );
+
+        expect(await file.evaluate(el => el.required))
+          .toBe(true);
+
+        expect(await page.evaluate(() =>
+          document.documentElement.scrollWidth <=
+          window.innerWidth + 1
+        )).toBe(true);
+
+        await form.screenshot({
+          path: test.info().outputPath('verification-form.png')
+        });
+      });
+    }
+  }
+}
+
+
+// NM75_ONLINE_COUNT_ACCEPTANCE
+for (const width of [320, 390, 1440]) {
+  for (const scenario of [
+    { name: 'valid', response: { activeCount: 7 }, expected: '7' },
+    { name: 'zero', response: { activeCount: 0 }, expected: '1' },
+    { name: 'missing', response: {}, expected: null },
+    { name: 'array', response: [], expected: null },
+    { name: 'negative', response: { activeCount: -3 }, expected: null },
+    { name: 'string', response: { activeCount: '9' }, expected: null },
+    { name: 'fraction', response: { activeCount: 2.5 }, expected: null },
+    { name: 'null', response: null, expected: null },
+  ]) {
+    test(`NM75-ONLINE ${width}/${scenario.name}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await setup(page);
+
+      await page.route(
+        url => url.pathname.endsWith('/analytics/active-students'),
+        route => route.request().method() === 'OPTIONS'
+          ? route.fulfill({ status: 204, headers: corsHeaders })
+          : body(route, scenario.response)
+      );
+
+      const response = page.waitForResponse(
+        r => r.url().includes('/analytics/active-students') &&
+             r.request().method() === 'GET'
+      );
+
+      await page.goto('/student/profile');
+      await response;
+
+      const count = page.locator(
+        '.student-profile-live-users__count:visible'
+      );
+
+      await expect(count).toHaveCount(1);
+
+      if (scenario.expected !== null) {
+        await expect(count).toHaveText(scenario.expected);
+      } else {
+        await expect(count).toHaveText(/^\d+$/);
+      }
+
+      await expect(count).not.toHaveText('NaN');
+      await expect(count).not.toHaveText('Infinity');
+    });
   }
 }

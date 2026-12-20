@@ -248,13 +248,69 @@ for (const theme of ['light', 'dark']) {
               <= window.innerWidth + 1
           )).toBe(true);
 
-          await expect(box).toHaveCSS(
-            'color', 'rgb(253, 230, 138)'
-          );
+          if (width <= 650) {
+            const group = page.locator(
+              '.nm-profile-status-group'
+            );
 
-          await expect(box).toHaveCSS(
-            'background-color', 'rgb(66, 32, 6)'
-          );
+            await expect(group).toBeVisible();
+
+            await expect(
+              group.locator('.nm-online-mobile')
+            ).toBeVisible();
+
+            await expect(
+              page.locator('.nm-online-desktop')
+            ).toBeHidden();
+
+            await expect(
+              group.locator('[data-account-status="Suspended"]')
+            ).toBeVisible();
+
+            await expect(box).toHaveCSS(
+              'color',
+              theme === 'light'
+                ? 'rgb(180, 83, 9)'
+                : 'rgb(253, 230, 138)'
+            );
+
+            await expect(box).toHaveCSS(
+              'background-color', 'rgba(0, 0, 0, 0)'
+            );
+
+            const groupBounds = await group.boundingBox();
+
+            expect(groupBounds).not.toBeNull();
+            expect(groupBounds.x).toBeGreaterThanOrEqual(0);
+
+            expect(groupBounds.x + groupBounds.width)
+              .toBeLessThanOrEqual(width + 1);
+
+            expect(bounds.x)
+              .toBeGreaterThanOrEqual(groupBounds.x - 1);
+
+            expect(bounds.x + bounds.width)
+              .toBeLessThanOrEqual(
+                groupBounds.x + groupBounds.width + 1
+              );
+
+          } else {
+            await expect(box).toHaveCSS(
+              'color', 'rgb(253, 230, 138)'
+            );
+
+            await expect(box).toHaveCSS(
+              'background-color', 'rgb(66, 32, 6)'
+            );
+
+            await expect(
+              page.locator('.nm-online-desktop')
+            ).toBeVisible();
+
+            await expect(
+              page.locator('.nm-online-mobile')
+            ).toBeHidden();
+          }
         }
       );
     }

@@ -168,7 +168,7 @@ test('I13: pending approved rejected cards show distinct guidance after reload',
       await toggle.click();
       await expect(description).toBeVisible();
       await expect(description).toHaveText([
-        'belgeniz kontrol ediliyor', 'doğrulanmış belge', 'reddedilmiş belge'
+        'Belgeniz Kontrol Ediliyor', 'Doğrulanmış Belge', 'Reddedilmiş Belge'
       ][index]);
       await toggle.click();
       await expect(description).toBeHidden();

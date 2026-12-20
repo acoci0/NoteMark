@@ -106,6 +106,9 @@ export default function StudentAccountStatus() {
               DOĞRULANDI
             </span>
 
+            <span className="nm-mobile-account-label">
+              Erişim Aktif
+            </span>
             <span className="student-profile-hero-status__label">
               Akademik Erişiminiz Aktif
             </span>
