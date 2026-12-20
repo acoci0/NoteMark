@@ -1,0 +1,47 @@
+.nm-account-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 9px 13px;
+  margin: 8px 0;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.nm-account-status svg {
+  flex-shrink: 0;
+}
+
+.nm-account-status--suspended {
+  color: #fde68a;
+  background: #422006;
+  border-color: #a16207;
+}
+
+.nm-account-status--closed {
+  color: #fecaca;
+  background: #450a0a;
+  border-color: #b91c1c;
+}
+
+.nm-account-status--loading,
+.nm-account-status--unavailable {
+  color: inherit;
+  background: transparent;
+  border-color: currentColor;
+}
+
+@media (max-width: 480px) {
+  .nm-account-status {
+    padding: 8px 10px;
+    font-size: 0.76rem;
+  }
+}
