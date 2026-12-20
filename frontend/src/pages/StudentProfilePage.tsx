@@ -6,12 +6,14 @@ import {
   Info,
   Plus,
   Trash2,
+  X,
   XCircle,
 } from "lucide-react";
 
 import {
   useCallback,
   useId,
+  useLayoutEffect,
   useEffect,
   useRef,
   useState,
@@ -19,6 +21,7 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import { createPortal } from "react-dom";
 import { isAxiosError } from "axios";
 
 import studentApi from "../api/studentClient";
@@ -3033,35 +3036,84 @@ function VerificationCard({
   const [expanded, setExpanded] = useState(false);
   const descriptionId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
+  const pointerIntent = useRef<boolean | null>(null);
+  const keyboardOpen = useRef(false);
   const approved = item.status === "Approved";
   const rejected = item.status === "Rejected";
   const Icon = approved ? CheckCircle2 : rejected ? XCircle : Info;
   const label = approved ? "Doğrulandı" : rejected ? "Reddedildi" : "İncelemede";
 
-  useEffect(() => {
-    if (!expanded) return;
-    const closeOutside = (event: Event) => {
-      if (event.target instanceof Node &&
-          !trigger.current?.contains(event.target) &&
-          !document.getElementById(descriptionId)?.contains(event.target)) {
+  const bubble = useRef<HTMLButtonElement>(null);
+  const description = approved ? "doğrulanmış belge"
+    : rejected ? "reddedilmiş belge" : "belgeniz kontrol ediliyor";
+
+  const dismiss = useCallback(() => {
+    setExpanded(false);
+    trigger.current?.focus({ preventScroll: true });
+  }, []);
+
+  useLayoutEffect(() => {
+    const anchor = trigger.current;
+    const tip = bubble.current;
+    const card = anchor?.closest("article");
+    if (!expanded || !anchor || !tip || !card) return;
+
+    // Render outside the clipped card. Prefer the space above the entire card.
+    const position = () => {
+      const rect = card.getBoundingClientRect();
+      const button = anchor.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const left = viewport?.offsetLeft ?? 0;
+      const top = viewport?.offsetTop ?? 0;
+      const width = viewport?.width ?? window.innerWidth;
+      const height = viewport?.height ?? window.innerHeight;
+      if (!button.width || button.bottom < top || button.top > top + height) {
+        setExpanded(false);
+        return;
+      }
+      const gap = 8;
+      tip.style.maxWidth = Math.max(1, width - gap * 2) + "px";
+      const above = rect.top - gap - tip.offsetHeight;
+      const limit = top + height - tip.offsetHeight - gap;
+      const below = rect.bottom + gap;
+      const y = above >= top + gap ? above
+        : below <= limit ? below : button.bottom + gap;
+      tip.style.top = Math.max(top + gap, Math.min(y, limit)) + "px";
+      tip.style.left = Math.max(left + gap,
+        Math.min(rect.right, left + width - gap) - tip.offsetWidth) + "px";
+    };
+    const outside = (event: Event) => {
+      const path = event.composedPath();
+      if (!path.includes(anchor) && !path.includes(tip)) {
         setExpanded(false);
       }
     };
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setExpanded(false);
-        trigger.current?.focus();
-      }
+      if (event.key === "Escape") dismiss();
+      if (event.key === "Tab") setExpanded(false);
     };
-    document.addEventListener("pointerdown", closeOutside);
-    document.addEventListener("focusin", closeOutside);
+    tip.dataset.appearance = anchor.closest(".student-app-shell")?.getAttribute("data-theme") ?? "light";
+    position();
+    if (keyboardOpen.current) tip.focus({ preventScroll: true });
+    const observer = new ResizeObserver(position);
+    observer.observe(card);
+    observer.observe(tip);
+    window.addEventListener("scroll", position, true);
+    window.addEventListener("resize", position);
+    window.visualViewport?.addEventListener("resize", position);
+    window.visualViewport?.addEventListener("scroll", position);
+    document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", escape);
     return () => {
-      document.removeEventListener("pointerdown", closeOutside);
-      document.removeEventListener("focusin", closeOutside);
+      observer.disconnect();
+      window.removeEventListener("scroll", position, true);
+      window.removeEventListener("resize", position);
+      window.visualViewport?.removeEventListener("resize", position);
+      window.visualViewport?.removeEventListener("scroll", position);
+      document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("keydown", escape);
     };
-  }, [expanded, descriptionId]);
+  }, [expanded, dismiss]);
 
   return (
     <article className="student-verification-card">
@@ -3095,13 +3147,36 @@ function VerificationCard({
           data-status={item.status}
           aria-label={`${label} · ${item.universityName}`}
           aria-expanded={expanded}
-          aria-controls={descriptionId}
-          onClick={() => setExpanded(open => !open)}
+          aria-controls={expanded ? descriptionId : undefined}
+          onPointerDown={() => {
+            // Keep the intended action stable across WebKit focus changes.
+            pointerIntent.current = !expanded;
+          }}
+          onPointerCancel={() => { pointerIntent.current = null; }}
+          onClick={(event) => {
+            keyboardOpen.current = event.detail === 0;
+            const next = keyboardOpen.current ? !expanded : (pointerIntent.current ?? !expanded);
+            pointerIntent.current = null;
+            setExpanded(next);
+          }}
         >
           <Icon size={23} strokeWidth={2.25} aria-hidden="true" />
         </button>
-        <p id={descriptionId} className="student-verification-next-step">
-          <b className="verification-caption">{label}</b>
+        {expanded && createPortal(
+          <button
+            type="button"
+            id={descriptionId}
+            ref={bubble}
+            className="verification-bubble"
+            aria-label={`${description} · Açıklamayı kapat`}
+            onClick={dismiss}
+          >
+            {description}
+            <X size={16} aria-hidden="true" />
+          </button>,
+          document.body
+        )}
+        <p className="student-verification-next-step">
           {approved
             ? "Doğrulama onaylandı. Geçerlilik durumunuz aşağıda gösterilir."
             : rejected
