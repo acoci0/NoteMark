@@ -499,7 +499,7 @@ export default function StudentNoteRequestPage() {
             )}
             <div className="note-request-success__actions">
               <Link className="primary-button nm-action nm-action--accent" to={`/student/note-requests?talep=${encodeURIComponent(createdRequest.id)}`}>Talebi görüntüle</Link>
-              <button type="button" className="secondary-button" onClick={startNewRequest}>Yeni talep aç</button>
+              <button type="button" className="secondary-button nm-action nm-action--green nm-new-request-action" onClick={startNewRequest}>Yeni talep aç</button>
             </div>
           </div>
         </div>

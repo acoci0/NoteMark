@@ -833,6 +833,7 @@ export default function StudentEarningsPage() {
                       ? "student-finance-range-filter__button student-finance-range-filter__button--active"
                       : "student-finance-range-filter__button"
                   }
+                  aria-pressed={range === option.value}
                   onClick={() =>
                     setRange(
                       option.value
