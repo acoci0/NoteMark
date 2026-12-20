@@ -205,11 +205,34 @@ for (const theme of ['light', 'dark']) {
           await expect(trigger).toBeVisible();
           await expect(trigger).toHaveAccessibleName(/Doğrulandı/);
           await expect(guidance).toBeHidden();
-          await trigger.click();
-          await expect(guidance).toBeVisible();
-          await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-          await page.keyboard.press('Escape');
-          await expect(guidance).toBeHidden();
+          await trigger.scrollIntoViewIfNeeded();
+          const before = await verificationCard.boundingBox();
+          const bubble = page.locator('.verification-bubble');
+          for (const action of ['close', 'outside', 'escape']) {
+            await trigger.click();
+            await expect(bubble).toBeVisible();
+            await expect(bubble).toHaveText('doğrulanmış belge');
+            await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+            await expect(guidance).toBeHidden();
+            const after = await verificationCard.boundingBox();
+            expect(after.height).toBe(before.height);
+            expect(after.width).toBe(before.width);
+            const box = await bubble.boundingBox();
+            expect(box.x).toBeGreaterThanOrEqual(0);
+            expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+            expect(box.y).toBeGreaterThanOrEqual(0);
+            expect(box.y + box.height).toBeLessThanOrEqual(901);
+            if (action === 'close') {
+              if (accent === 'green' && testInfo.project.name === 'mobile-webkit') {
+                await page.screenshot({path:testInfo.outputPath('status-open.png')});
+              }
+              await bubble.click({position:{x:Math.floor(box.width)-18,y:15}});
+            }
+            if (action === 'outside') await verificationCard.locator('h3').click();
+            if (action === 'escape') await page.keyboard.press('Escape');
+            await expect(bubble).toHaveCount(0);
+            await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+          }
           const dates = verificationCard.locator('.student-verification-meta > span');
           const first = await dates.first().boundingBox();
           const last = await dates.last().boundingBox();
@@ -219,6 +242,29 @@ for (const theme of ['light', 'dark']) {
           expect(first.x + first.width).toBeLessThanOrEqual(last.x + 1);
           const stats = page.locator('.student-profile-stat-card');
           await expect(stats).toHaveCount(3);
+          if (accent === 'green' && testInfo.project.name === 'mobile-webkit') {
+            await page.locator('.student-profile-stats').screenshot({path:testInfo.outputPath('stats.png')});
+          }
+          const positions = await stats.evaluateAll(nodes => nodes.map(node => {
+            const icon = node.querySelector('svg').getBoundingClientRect();
+            const label = node.querySelector('span');
+            const text = label.getBoundingClientRect();
+            const count = node.querySelector('strong');
+            const value = count.getBoundingClientRect();
+            return {
+              size: getComputedStyle(label).fontSize, glow: getComputedStyle(count).textShadow,
+              aligned: icon.right <= text.left + 1 && value.top >= text.bottom - 1 &&
+                Math.abs(value.left - text.left) < 1 && icon.top < text.bottom && icon.bottom > text.top,
+              fits: node.scrollWidth <= node.clientWidth + 1 && label.scrollWidth <= label.clientWidth + 1,
+              y: value.top
+            };
+          }));
+          expect(new Set(positions.map(p => p.size)).size).toBe(1);
+          for (const stat of positions) {
+            expect(stat.aligned && stat.fits).toBe(true);
+            expect(stat.glow).not.toBe('none');
+            expect(Math.abs(stat.y - positions[0].y)).toBeLessThan(1);
+          }
           const tops = await stats.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().top));
           expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1);
           expect(await page.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);

@@ -164,10 +164,12 @@ test('I13: pending approved rejected cards show distinct guidance after reload',
     for (const [index,label] of ['İncelemede','Doğrulandı','Reddedildi'].entries()) {
       const card = cards.nth(index);
       const toggle = card.getByRole('button',{name:new RegExp(label)});
-      const description = card.locator('.student-verification-next-step');
+      const description = page.locator('.verification-bubble');
       await toggle.click();
       await expect(description).toBeVisible();
-      await expect(description).toContainText(label);
+      await expect(description).toHaveText([
+        'belgeniz kontrol ediliyor', 'doğrulanmış belge', 'reddedilmiş belge'
+      ][index]);
       await toggle.click();
       await expect(description).toBeHidden();
     }
