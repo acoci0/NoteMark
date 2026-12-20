@@ -160,6 +160,18 @@ test('I13: pending approved rejected cards show distinct guidance after reload',
   await setup(page,{records});await page.reload();
   const cards=page.locator('.student-verification-card');
   await expect(cards).toHaveCount(3);
+  if (page.viewportSize().width <= 650) {
+    for (const [index,label] of ['İncelemede','Doğrulandı','Reddedildi'].entries()) {
+      const card = cards.nth(index);
+      const toggle = card.getByRole('button',{name:new RegExp(label)});
+      const description = card.locator('.student-verification-next-step');
+      await toggle.click();
+      await expect(description).toBeVisible();
+      await expect(description).toContainText(label);
+      await toggle.click();
+      await expect(description).toBeHidden();
+    }
+  }
   await expect(cards.nth(0)).toContainText('Yeniden belge göndermeniz gerekmiyor');
   await expect(cards.nth(1)).toContainText('Doğrulama onaylandı');
   await expect(cards.nth(2)).toContainText('QA ret gerekçesi');

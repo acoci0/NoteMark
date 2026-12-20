@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Clock3,
   GraduationCap,
+  Info,
   Plus,
   Trash2,
   XCircle,
@@ -10,6 +11,7 @@ import {
 
 import {
   useCallback,
+  useId,
   useEffect,
   useRef,
   useState,
@@ -3028,6 +3030,39 @@ function VerificationCard({
     setAppealOpen,
   ] = useState(false);
 
+  const [expanded, setExpanded] = useState(false);
+  const descriptionId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const approved = item.status === "Approved";
+  const rejected = item.status === "Rejected";
+  const Icon = approved ? CheckCircle2 : rejected ? XCircle : Info;
+  const label = approved ? "Doğrulandı" : rejected ? "Reddedildi" : "İncelemede";
+
+  useEffect(() => {
+    if (!expanded) return;
+    const closeOutside = (event: Event) => {
+      if (event.target instanceof Node &&
+          !trigger.current?.contains(event.target) &&
+          !document.getElementById(descriptionId)?.contains(event.target)) {
+        setExpanded(false);
+      }
+    };
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setExpanded(false);
+        trigger.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("focusin", closeOutside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("focusin", closeOutside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [expanded, descriptionId]);
+
   return (
     <article className="student-verification-card">
       <div className="student-verification-icon">
@@ -3053,9 +3088,26 @@ function VerificationCard({
           />
         </div>
 
-        {item.status === "Pending" && <p className="student-verification-next-step">Başvurunuz incelemede. Yeniden belge göndermeniz gerekmiyor.</p>}
-        {item.status === "Approved" && <p className="student-verification-next-step">Doğrulama onaylandı. Geçerlilik durumunuz aşağıda gösterilir.</p>}
-        {item.status === "Rejected" && <p className="student-verification-next-step">Başvuru reddedildi. Varsa ret gerekçesini inceleyin; itiraz edebilir veya yeni belge için kaydı kaldırabilirsiniz.</p>}
+        <button
+          ref={trigger}
+          type="button"
+          className="verification-toggle"
+          data-status={item.status}
+          aria-label={`${label} · ${item.universityName}`}
+          aria-expanded={expanded}
+          aria-controls={descriptionId}
+          onClick={() => setExpanded(open => !open)}
+        >
+          <Icon size={23} strokeWidth={2.25} aria-hidden="true" />
+        </button>
+        <p id={descriptionId} className="student-verification-next-step">
+          <b className="verification-caption">{label}</b>
+          {approved
+            ? "Doğrulama onaylandı. Geçerlilik durumunuz aşağıda gösterilir."
+            : rejected
+              ? "Başvuru reddedildi. Varsa ret gerekçesini inceleyin; itiraz edebilir veya yeni belge için kaydı kaldırabilirsiniz."
+              : "Başvurunuz incelemede. Yeniden belge göndermeniz gerekmiyor."}
+        </p>
         <div className="student-verification-meta">
           <span>
             Belge tarihi:{" "}

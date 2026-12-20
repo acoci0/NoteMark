@@ -11,6 +11,7 @@ import { StudentAppearanceProvider } from "./auth/StudentAppearanceContext";
 
 import "./styles.css";
 import "./student-card-surfaces.css";
+import "./student-mobile.css";
 
 createRoot(
   document.getElementById("root")!

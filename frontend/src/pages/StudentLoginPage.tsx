@@ -21,7 +21,12 @@ import { navigateWithAuthFlight, resolveVisibleAuthLogo } from "../auth/authRout
 
 type LoginRole = "student" | "admin";
 
+function mobileLogin() {
+  return window.matchMedia("(max-width: 650px), (pointer: coarse) and (max-height: 500px)").matches;
+}
+
 function handlePointerMove(event: MouseEvent<HTMLDivElement>) {
+  if (mobileLogin()) return;
   const rect = event.currentTarget.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
 
@@ -51,6 +56,22 @@ export default function StudentLoginPage() {
   const studentMode = role === "student";
 
   const emailInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    // Limit gesture handling to this route. Preserve ordinary scrolling.
+    const preventZoom = (event: Event) => {
+      if (mobileLogin() && event.cancelable) event.preventDefault();
+    };
+    const pinch = (event: TouchEvent) => {
+      if (event.touches.length > 1) preventZoom(event);
+    };
+    document.addEventListener("gesturestart", preventZoom, { passive: false });
+    document.addEventListener("touchmove", pinch, { passive: false });
+    return () => {
+      document.removeEventListener("gesturestart", preventZoom);
+      document.removeEventListener("touchmove", pinch);
+    };
+  }, []);
 
   // Logo animasyonu bittikten 3 saniye sonra otomatik odak.
   // Kullanıcı etkileşimde bulunursa otomatik odak iptal edilir.
@@ -423,6 +444,9 @@ export default function StudentLoginPage() {
         // Kimlik doğrulama başarılı olmadan logo geçişi başlamaz.
         // Ref auth state güncellemesinden ÖNCE açılır.
         studentLoginFlightRef.current = true;
+        if (mobileLogin() && document.activeElement instanceof HTMLInputElement) {
+          document.activeElement.blur();
+        }
         await studentLogin(email.trim(), password);
 
         // Rol/kayıt geçişindeki mevcut koyu ekran ve turuncu logo kullanılır.
@@ -430,7 +454,9 @@ export default function StudentLoginPage() {
         await navigateWithAuthFlight(
           navigate,
           "/student/profile",
-          resolveVisibleAuthLogo(leftLogoRef.current, cardLogoRef.current),
+          mobileLogin() && (window.visualViewport?.scale ?? 1) > 1
+            ? null
+            : resolveVisibleAuthLogo(leftLogoRef.current, cardLogoRef.current),
           ".student-brand__mark",
           true
         );

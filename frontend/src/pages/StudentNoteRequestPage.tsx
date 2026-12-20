@@ -969,7 +969,7 @@ export default function StudentNoteRequestPage() {
             <strong className={quoteFailed ? "nm-feedback nm-feedback--error request-price-error" : undefined}>
               {quoteFailed && <AlertTriangle size={18} aria-hidden="true" />}
               {priceRange
-              ? `${priceNumber.format(priceRange.min)}–${priceNumber.format(priceRange.max)} TL`
+              ? <>{priceNumber.format(priceRange.min)}<span className="quote-separator">–</span>{priceNumber.format(priceRange.max)} TL</>
               : quoteFailed ? "Hesaplanamadı" : "Hesaplanıyor…"}</strong>
           </div>
           {priceRange && <p className="request-price-summary__details">
