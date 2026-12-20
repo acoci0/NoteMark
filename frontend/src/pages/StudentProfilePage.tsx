@@ -25,6 +25,7 @@ import { createPortal } from "react-dom";
 import { isAxiosError } from "axios";
 
 import studentApi from "../api/studentClient";
+import StudentAccountStatus from "../components/StudentAccountStatus";
 import { playStudentVerificationGenie } from "../utils/studentVerificationGenie";
 
 import StudentComplaintDialog from "../components/StudentComplaintDialog";
@@ -2043,19 +2044,8 @@ export default function StudentProfilePage() {
             merkezden yönetin.
           </p>
 
-          <div className="student-profile-hero-status">
-            <span className="student-profile-hero-status__icon">
-              <CheckCircle2 size={14} />
-            </span>
+          <StudentAccountStatus />
 
-            <span className="student-profile-hero-status__badge">
-              DOĞRULANDI
-            </span>
-
-            <span className="student-profile-hero-status__label">
-              Akademik Erişiminiz Aktif
-            </span>
-          </div>
         </div>
 
         <div className="student-profile-stats">
