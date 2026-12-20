@@ -121,7 +121,7 @@ async function checkIcon(icon) {
 
 for (const theme of ['light', 'dark']) {
   for (const accent of ['blue', 'green', 'purple', 'yellow']) {
-    for (const width of [320, 375, 390, 1440]) {
+    for (const width of [320, 375, 390, 414, 1440]) {
 
       test(`UI-01/UI-05/UI-06 ${theme}/${accent}/${width}`,
         async ({ page }, testInfo) => {
@@ -197,10 +197,36 @@ for (const theme of ['light', 'dark']) {
           await tab.click();
         }
 
-        await checkBadge(
-          verificationCard.locator('.nm-compact-status--verified'),
-          'Doğrulandı'
-        );
+        const badge = verificationCard.locator('.nm-compact-status--verified');
+        const trigger = verificationCard.locator('.verification-toggle');
+        const guidance = verificationCard.locator('.student-verification-next-step');
+        if (width <= 650) {
+          await expect(badge).toBeHidden();
+          await expect(trigger).toBeVisible();
+          await expect(trigger).toHaveAccessibleName(/Doğrulandı/);
+          await expect(guidance).toBeHidden();
+          await trigger.click();
+          await expect(guidance).toBeVisible();
+          await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+          await page.keyboard.press('Escape');
+          await expect(guidance).toBeHidden();
+          const dates = verificationCard.locator('.student-verification-meta > span');
+          const first = await dates.first().boundingBox();
+          const last = await dates.last().boundingBox();
+          const faculty = await verificationCard.locator('.student-verification-title p').boundingBox();
+          expect(Math.abs(first.x - faculty.x)).toBeLessThan(1);
+          expect(Math.abs(first.y - last.y)).toBeLessThan(1);
+          expect(first.x + first.width).toBeLessThanOrEqual(last.x + 1);
+          const stats = page.locator('.student-profile-stat-card');
+          await expect(stats).toHaveCount(3);
+          const tops = await stats.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().top));
+          expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1);
+          expect(await page.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        } else {
+          await checkBadge(badge, 'Doğrulandı');
+          await expect(trigger).toBeHidden();
+          await expect(guidance).toBeVisible();
+        }
 
         await expect(verificationCard).toContainText(
           'Doğrulama onaylandı.'
@@ -240,6 +266,14 @@ for (const theme of ['light', 'dark']) {
           request.locator('.student-request-card__icon')
         );
 
+        if (width <= 650) {
+          const title = await request.locator('.student-request-card__title').boundingBox();
+          const icon = await request.locator('.student-request-card__icon').boundingBox();
+          const price = await request.locator('.student-request-card__price').boundingBox();
+          expect(Math.abs(title.y - icon.y)).toBeLessThan(4);
+          expect(Math.abs(title.x - price.x)).toBeLessThan(1);
+          expect(price.x + price.width).toBeLessThanOrEqual(width + 1);
+        }
         await testInfo.attach('UI-06-requests', {
           body: await page.screenshot({ path: testInfo.outputPath('UI-06-requests.png') }),
           contentType: 'image/png'

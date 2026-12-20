@@ -58,3 +58,25 @@ test('C3: üç öncelik çarpanı TL tahmininde iki ondalık gösterir; teklif t
   expect(posts[0].suggestedMinPrice).toBeUndefined();
   expect(posts[0].suggestedMaxPrice).toBeUndefined();
 });
+
+for (const width of [320, 375, 390, 414, 1440]) {
+  test('Mobile layout: price and login ' + width, async ({page}) => {
+    await page.setViewportSize({width, height: 900});
+    await page.goto('/login?role=student');
+    const field = page.locator('.notmark-auth-field input').first();
+    await expect(field).toBeVisible();
+    if (width <= 650) {
+      expect(await field.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+      await expect(page.locator('.notmark-auth-page--unified')).toHaveCSS('touch-action', /pan-x.*pan-y|pan-y.*pan-x/);
+    }
+    await mockApi(page);
+    await page.goto('/student/note-requests/new');
+    await page.getByPlaceholder('Örn. Analiz II').fill('Analiz II');
+    await page.getByPlaceholder('Örn. İntegral Teknikleri').fill('İntegral');
+    const price = page.locator('.request-price-summary strong').first();
+    await expect(price).toHaveText(/\d+,\d{2}–\d+,\d{2} TL/);
+    const gap = await price.locator('.quote-separator').evaluate(el => parseFloat(getComputedStyle(el).marginLeft));
+    expect(gap > 0).toBe(width <= 650);
+    expect(await price.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  });
+}
