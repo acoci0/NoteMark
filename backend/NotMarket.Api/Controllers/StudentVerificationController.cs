@@ -22,6 +22,39 @@ public sealed class StudentVerificationsController(
     VerificationClock verificationClock)
     : ControllerBase
 {
+    [HttpGet("account-status")]
+    [ResponseCache(
+        NoStore = true,
+        Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetAccountStatus(
+        CancellationToken cancellationToken)
+    {
+        var userId = GetUserId();
+
+        if (userId is null)
+        {
+            return Unauthorized();
+        }
+
+        var account = await db.Users
+            .AsNoTracking()
+            .Where(x =>
+                x.Id == userId.Value &&
+                x.Role == UserRole.Student)
+            .Select(x => new { x.Status })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (account is null)
+        {
+            return Forbid();
+        }
+
+        return Ok(new
+        {
+            accountStatus = account.Status.ToString()
+        });
+    }
+
     private const long MaxFileSize =
         10 * 1024 * 1024;
 

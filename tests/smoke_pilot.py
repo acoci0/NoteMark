@@ -401,6 +401,223 @@ def run():
             seller,seller_verification=student('Seller')
             buyer,verification=student('Buyer', age=30)
 
+            # ACCOUNT_STATUS_HTTP_REGRESSION
+            status_path = '/api/student/verifications/account-status'
+            verification_path = '/api/student/verifications'
+
+            def status_pass(number, label):
+                print(f'PASS AS-HTTP-{number:02}: {label}', flush=True)
+
+            def account_owner(verification_id):
+                return sql(
+                    """SELECT "UserId" FROM "StudentVerifications"
+                    WHERE "Id"=:'id'::uuid;""",
+                    id=verification_id
+                )
+
+            seller_id = account_owner(seller_verification)
+            buyer_id = account_owner(verification)
+
+            assert seller_id != buyer_id
+
+            def set_account_status(user_id, status):
+                assert status in ('Active', 'Suspended', 'Closed')
+                sql(
+                    f"""UPDATE "Users" SET "Status"='{status}'
+                    WHERE "Id"=:'id'::uuid;""",
+                    id=user_id
+                )
+
+            def database_snapshot():
+                tables = sql("""
+                    SELECT quote_ident(tablename)
+                    FROM pg_tables
+                    WHERE schemaname='public'
+                    ORDER BY tablename;
+                """).splitlines()
+
+                assert tables
+
+                result = {}
+
+                for table in tables:
+                    result[table] = sql(
+                        f"""SELECT count(*)::text || ':' ||
+                        md5(COALESCE(
+                            string_agg(
+                                row_to_json(t)::text,
+                                ',' ORDER BY row_to_json(t)::text
+                            ), ''
+                        ))
+                        FROM public.{table} t;"""
+                    )
+
+                return result
+
+            def account_snapshot(user_id):
+                return sql(
+                    """SELECT row_to_json(u)::text FROM "Users" u
+                    WHERE "Id"=:'id'::uuid;""",
+                    id=user_id
+                )
+
+            assert api(status_path, token=seller) == {
+                'accountStatus': 'Active'
+            }
+            status_pass(1, 'Valid student JWT')
+
+            api(status_path, ok=(401,))
+            status_pass(2, 'Anonymous request denied')
+
+            api(status_path, token='invalid.jwt.token', ok=(401,))
+            status_pass(3, 'Invalid JWT denied')
+
+            api(status_path, token=admin, ok=(403,))
+            status_pass(4, 'Admin role denied')
+
+            assert api(status_path, token=buyer) == {
+                'accountStatus': 'Active'
+            }
+            status_pass(5, 'Active account status')
+
+            try:
+                set_account_status(seller_id, 'Suspended')
+
+                assert api(status_path, token=seller) == {
+                    'accountStatus': 'Suspended'
+                }
+                status_pass(6, 'Existing JWT sees suspended status')
+
+                set_account_status(seller_id, 'Closed')
+
+                assert api(status_path, token=seller) == {
+                    'accountStatus': 'Closed'
+                }
+                status_pass(7, 'Existing JWT sees closed status')
+
+                assert api(
+                    status_path + '?userId=' + seller_id,
+                    token=buyer
+                ) == {'accountStatus': 'Active'}
+
+                status_pass(8, 'Foreign user identifier ignored')
+
+                before = account_snapshot(seller_id)
+                assert before
+
+                database_before = database_snapshot()
+
+                for _ in range(3):
+                    assert api(status_path, token=seller) == {
+                        'accountStatus': 'Closed'
+                    }
+
+                assert account_snapshot(seller_id) == before
+
+                database_after = database_snapshot()
+
+                assert database_before == database_after, [
+                    table for table in database_before
+                    if database_before[table] != database_after.get(table)
+                ]
+
+                status_pass(9, 'All application table contents remain unchanged')
+
+                request = u.Request(
+                    base + status_path,
+                    headers={'Authorization': 'Bearer ' + seller}
+                )
+
+                with u.urlopen(request, timeout=20) as response:
+                    assert response.status == 200
+                    cache = response.headers.get(
+                        'Cache-Control', ''
+                    ).lower()
+
+                    assert 'no-store' in cache, cache
+
+                status_pass(10, 'Cache-Control no-store')
+
+                qa_email = (
+                    'qa-account-status-' +
+                    secrets.token_hex(8) +
+                    '@example.invalid'
+                )
+
+                qa_password = secrets.token_hex(16) + 'Qa1!'
+
+                api(
+                    '/api/auth/admin/test-student/register',
+                    dict(
+                        firstName='Account',
+                        lastName='Status',
+                        email=qa_email,
+                        password=qa_password,
+                        confirmPassword=qa_password,
+                        informationConfirmed=True,
+                        privacyNoticeAcknowledged=True
+                    ),
+                    admin,
+                    ok=(201,)
+                )
+
+                credentials = dict(
+                    email=qa_email,
+                    password=qa_password
+                )
+
+                login = api(
+                    '/api/auth/student/login',
+                    credentials
+                )
+
+                qa_id = login['student']['id']
+
+                assert login['accessToken']
+
+                try:
+                    set_account_status(qa_id, 'Suspended')
+
+                    api(
+                        '/api/auth/student/login',
+                        credentials,
+                        ok=(401,)
+                    )
+
+                    set_account_status(qa_id, 'Active')
+
+                    restored = api(
+                        '/api/auth/student/login',
+                        credentials
+                    )
+
+                    assert restored['student']['id'] == qa_id
+                    assert restored['accessToken']
+
+                finally:
+                    set_account_status(qa_id, 'Active')
+
+                status_pass(
+                    11,
+                    'Correct password denied while suspended; '
+                    'active login restored'
+                )
+
+            finally:
+                set_account_status(seller_id, 'Active')
+
+            records = api(verification_path, token=seller)
+
+            assert isinstance(records, list)
+            assert any(
+                item['id'] == seller_verification
+                for item in records
+            )
+
+            status_pass(12, 'Existing verification array preserved')
+
+            print('ACCOUNT STATUS HTTP: 12/12 PASSED', flush=True)
+
             # SV02_HTTP_REGRESSION
             from contextlib import contextmanager
 
