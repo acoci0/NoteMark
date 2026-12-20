@@ -12,6 +12,169 @@ using NotMarket.Api.Data;
 using NotMarket.Api.Domain;
 using NotMarket.Api.Services;
 
+
+await RunAccountStatusRegression();
+
+static async Task RunAccountStatusRegression()
+{
+    var options = new DbContextOptionsBuilder<AppDbContext>()
+        .UseInMemoryDatabase(Guid.NewGuid().ToString())
+        .Options;
+
+    await using var db = new AppDbContext(options);
+
+    var student = new ApplicationUser
+    {
+        Email = "student@example.invalid",
+        DisplayName = "Synthetic Student",
+        PasswordHash = "synthetic",
+        Role = UserRole.Student,
+        Status = AccountStatus.Active
+    };
+
+    var other = new ApplicationUser
+    {
+        Email = "other@example.invalid",
+        DisplayName = "Other Student",
+        PasswordHash = "synthetic",
+        Role = UserRole.Student,
+        Status = AccountStatus.Closed
+    };
+
+    var admin = new ApplicationUser
+    {
+        Email = "admin@example.invalid",
+        DisplayName = "Synthetic Admin",
+        PasswordHash = "synthetic",
+        Role = UserRole.Admin,
+        Status = AccountStatus.Active
+    };
+
+    db.Users.AddRange(student, other, admin);
+    await db.SaveChangesAsync();
+
+    var controller = new StudentVerificationsController(
+        db,
+        null!,
+        NullLogger<StudentVerificationsController>.Instance,
+        new VerificationClock(TimeProvider.System));
+
+    void SetIdentity(string? id)
+    {
+        var claims = new List<Claim>();
+
+        if (id is not null)
+            claims.Add(new Claim(
+                ClaimTypes.NameIdentifier, id));
+
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(
+                    new ClaimsIdentity(claims, "Regression"))
+            }
+        };
+    }
+
+    void Require(bool condition, string name)
+    {
+        if (!condition)
+            throw new InvalidOperationException(name);
+
+        Console.WriteLine($"PASS {name}");
+    }
+
+    async Task<string?> ReadStatus()
+    {
+        var result = await controller.GetAccountStatus(
+            CancellationToken.None);
+
+        if (result is not OkObjectResult ok)
+            return null;
+
+        var json = System.Text.Json.JsonSerializer
+            .SerializeToElement(ok.Value);
+
+        return json.GetProperty("accountStatus").GetString();
+    }
+
+    SetIdentity(student.Id.ToString());
+
+    Require(
+        await ReadStatus() == "Active",
+        "AS-01: Active account");
+
+    student.Status = AccountStatus.Suspended;
+    await db.SaveChangesAsync();
+
+    Require(
+        await ReadStatus() == "Suspended",
+        "AS-02: Suspended account");
+
+    student.Status = AccountStatus.Closed;
+    await db.SaveChangesAsync();
+
+    Require(
+        await ReadStatus() == "Closed",
+        "AS-03: Closed account");
+
+    SetIdentity(null);
+
+    Require(
+        await controller.GetAccountStatus(
+            CancellationToken.None) is UnauthorizedResult,
+        "AS-04: Missing identity");
+
+    SetIdentity("invalid-guid");
+
+    Require(
+        await controller.GetAccountStatus(
+            CancellationToken.None) is UnauthorizedResult,
+        "AS-05: Invalid identity");
+
+    SetIdentity(admin.Id.ToString());
+
+    Require(
+        await controller.GetAccountStatus(
+            CancellationToken.None) is ForbidResult,
+        "AS-06: Non-student account");
+
+    SetIdentity(Guid.NewGuid().ToString());
+
+    Require(
+        await controller.GetAccountStatus(
+            CancellationToken.None) is ForbidResult,
+        "AS-07: Unknown account");
+
+    student.Status = AccountStatus.Active;
+    await db.SaveChangesAsync();
+
+    SetIdentity(student.Id.ToString());
+
+    var before = await db.Users.AsNoTracking()
+        .OrderBy(x => x.Id)
+        .Select(x => new { x.Id, x.Status, x.LastLoginAt })
+        .ToListAsync();
+
+    var ownStatus = await ReadStatus();
+
+    var after = await db.Users.AsNoTracking()
+        .OrderBy(x => x.Id)
+        .Select(x => new { x.Id, x.Status, x.LastLoginAt })
+        .ToListAsync();
+
+    Require(
+        ownStatus == "Active" &&
+        before.SequenceEqual(after) &&
+        !db.ChangeTracker.HasChanges(),
+        "AS-08: Own account isolation and read-only state");
+
+    Console.WriteLine(
+        "ACCOUNT STATUS REGRESSION: 8/8 PASSED");
+}
+
+
 var passed = 0;
 
 async Task Run(
