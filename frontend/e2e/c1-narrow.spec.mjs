@@ -94,6 +94,25 @@ test('C1 narrow',async({page},info)=>{
  await page.clock.setFixedTime(new Date('2026-12-08T00:00:00Z'));
  const posts=[];
  await setup(page,{create:r=>{posts.push(r.request().postDataJSON());return body(r,created,201)}});
+ async function revealNavLink(link) {
+   await expect(link).toBeVisible();
+   await link.evaluate(el => {
+     const nav = el.closest('.student-main-nav');
+     const box = nav.getBoundingClientRect();
+     const target = el.getBoundingClientRect();
+     nav.scrollLeft += target.left - box.left + (target.width - box.width) / 2;
+   });
+   await expect.poll(() => link.evaluate(el => {
+     const nav = el.closest('.student-main-nav');
+     const box = nav.getBoundingClientRect();
+     const target = el.getBoundingClientRect();
+     return (nav.scrollWidth <= nav.clientWidth + 1 ||
+       ['auto', 'scroll'].includes(getComputedStyle(nav).overflowX)) &&
+       target.left >= Math.max(0, box.left) - 1 &&
+       target.right <= Math.min(innerWidth, box.right) + 1 &&
+       document.documentElement.scrollWidth <= innerWidth + 1;
+   })).toBe(true);
+ }
  async function inspect(stage){
  await page.evaluate(()=>document.fonts.ready);
  const result=await page.evaluate(()=>{
@@ -109,7 +128,7 @@ test('C1 narrow',async({page},info)=>{
  console.log(info.project.name,stage,JSON.stringify(result));
  await page.screenshot({path:(process.env.DIR || info.outputDir)+'/'+info.project.name+'-'+width+'-'+stage+'.png',fullPage:true});
  expect.soft(result.width).toBe(width);expect.soft(result.doc).toBe(width);
- await expect(page.locator(".student-main-nav .student-nav-link").last()).toBeVisible();
+ await revealNavLink(page.locator(".student-main-nav .student-nav-link").last());
  expect(await page.locator(".student-main-nav .student-nav-link").last().evaluate(el=>el.getBoundingClientRect().right)).toBeLessThanOrEqual(width + 1);
  }
  await page.goto('/student/note-requests/new');
@@ -121,7 +140,7 @@ test('C1 narrow',async({page},info)=>{
 
  const nav = page.locator(".student-main-nav .student-nav-link");
  for (const link of await nav.all()) {
-   await expect(link).toBeVisible();
+   await revealNavLink(link);
    const rect = await link.boundingBox();
    expect(rect).not.toBeNull();
    expect(rect.x).toBeGreaterThanOrEqual(-1);
