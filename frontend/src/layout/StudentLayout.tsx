@@ -41,6 +41,94 @@ export default function StudentLayout() {
   const [panoMenuOpen, setPanoMenuOpen] = useState(false);
   const panoTriggerRef = useRef<HTMLButtonElement>(null);
   const panoMenuRef = useRef<HTMLDivElement>(null);
+  const panoDropdownRef = useRef<HTMLDivElement>(null);
+  const mobileNavRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const dropdown = panoDropdownRef.current;
+    const trigger = panoTriggerRef.current;
+    const nav = mobileNavRef.current;
+
+    if (!dropdown || !trigger || !nav) return;
+
+    const mobile = window.matchMedia("(max-width: 650px)");
+
+    function syncDropdown() {
+      if (!dropdown || !trigger) return;
+
+      const supported =
+        typeof dropdown.showPopover === "function";
+
+      if (!supported) return;
+
+      if (mobile.matches) {
+        dropdown.setAttribute("popover", "manual");
+
+        if (panoMenuOpen) {
+          const rect = trigger.getBoundingClientRect();
+          const width = Math.min(235, window.innerWidth - 24);
+          const left = Math.max(
+            12,
+            Math.min(
+              rect.left + rect.width / 2 - width / 2,
+              window.innerWidth - width - 12
+            )
+          );
+
+          dropdown.style.setProperty(
+            "--nm-pano-left", `${left}px`
+          );
+          dropdown.style.setProperty(
+            "--nm-pano-top", `${rect.bottom + 8}px`
+          );
+          dropdown.style.setProperty(
+            "--nm-pano-width", `${width}px`
+          );
+
+          if (!dropdown.matches(":popover-open")) {
+            dropdown.showPopover();
+          }
+        } else if (dropdown.matches(":popover-open")) {
+          dropdown.hidePopover();
+        }
+      } else {
+        if (dropdown.matches(":popover-open")) {
+          dropdown.hidePopover();
+        }
+
+        dropdown.removeAttribute("popover");
+      }
+    }
+
+    function closeOnScroll() {
+      if (mobile.matches && panoMenuOpen) {
+        setPanoMenuOpen(false);
+      }
+    }
+
+    syncDropdown();
+
+    mobile.addEventListener("change", syncDropdown);
+    window.addEventListener("resize", syncDropdown);
+    nav.addEventListener("scroll", closeOnScroll, {
+      passive: true
+    });
+
+    return () => {
+      mobile.removeEventListener("change", syncDropdown);
+      window.removeEventListener("resize", syncDropdown);
+      nav.removeEventListener("scroll", closeOnScroll);
+
+      if (
+        typeof dropdown.hidePopover === "function" &&
+        dropdown.matches(":popover-open")
+      ) {
+        dropdown.hidePopover();
+      }
+
+      dropdown.removeAttribute("popover");
+    };
+  }, [panoMenuOpen]);
 
   useEffect(() => {
     if (!panoMenuOpen) return;
@@ -333,6 +421,7 @@ export default function StudentLayout() {
             </div>
           </NavLink>
           <nav
+            ref={mobileNavRef}
             className="student-main-nav"
             aria-label="Öğrenci menüsü"
           >
@@ -395,6 +484,7 @@ export default function StudentLayout() {
               </button>
 
               <div
+                ref={panoDropdownRef}
                 id="student-pano-dropdown"
                 className="student-nav-menu__dropdown"
                 hidden={!panoMenuOpen}

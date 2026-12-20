@@ -281,3 +281,317 @@
     display: none;
   }
 }
+
+
+/* NOTMARK_FRONTEND_75_NAVIGATION */
+@media (max-width: 650px) {
+
+  @supports selector(:popover-open) {
+
+    .student-app-shell .student-appbar
+    .student-appbar__inner .student-main-nav {
+      display: flex !important;
+      flex: 0 0 100% !important;
+      flex-wrap: nowrap !important;
+      align-items: center !important;
+      justify-content: flex-start !important;
+      gap: 8px !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      box-sizing: border-box;
+      overflow-x: auto !important;
+      overflow-y: hidden !important;
+      overscroll-behavior-x: contain;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      scroll-behavior: auto;
+      padding: 8px 4px !important;
+      margin: 0 !important;
+    }
+
+    .student-app-shell .student-main-nav::-webkit-scrollbar {
+      display: none;
+    }
+
+    .student-app-shell .student-main-nav > *,
+    .student-app-shell .student-main-nav .student-nav-menu {
+      flex: 0 0 auto !important;
+      min-width: max-content;
+    }
+
+    .student-app-shell .student-main-nav .student-nav-link {
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      flex-direction: row !important;
+      box-sizing: border-box;
+      width: auto !important;
+      height: 44px !important;
+      min-height: 44px !important;
+      padding: 0 13px !important;
+      gap: 7px !important;
+      font-size: 13px !important;
+      line-height: 1.2;
+      white-space: nowrap !important;
+    }
+
+    .student-app-shell .student-main-nav
+    .student-nav-link > svg {
+      width: 18px;
+      height: 18px;
+      flex-shrink: 0;
+    }
+
+    .student-app-shell .student-main-nav
+    .student-nav-menu__chevron {
+      width: 13px !important;
+      height: 13px !important;
+    }
+
+    .student-app-shell
+    .student-nav-menu__dropdown[popover]:popover-open {
+      position: fixed !important;
+      inset: auto !important;
+      top: var(--nm-pano-top) !important;
+      left: var(--nm-pano-left) !important;
+      width: var(--nm-pano-width) !important;
+      max-width: calc(100vw - 24px);
+      max-height: min(360px, 60dvh);
+      overflow-y: auto;
+      box-sizing: border-box;
+      margin: 0 !important;
+      transform: none !important;
+      display: grid !important;
+      visibility: visible !important;
+      opacity: 1 !important;
+      pointer-events: auto !important;
+    }
+
+    .student-app-shell
+    .student-nav-menu__dropdown[popover]:not(:popover-open) {
+      display: none !important;
+    }
+  }
+}
+
+@media (max-width: 650px) and
+       (prefers-reduced-motion: reduce) {
+  .student-main-nav,
+  .student-main-nav .student-nav-link,
+  .student-nav-menu__dropdown {
+    scroll-behavior: auto !important;
+    animation: none !important;
+    transition: none !important;
+  }
+}
+/* NOTMARK_FRONTEND_75_NAVIGATION_END */
+
+
+/* NotMark 7.5: anchored verification bubble */
+@media (max-width: 650px) {
+  body .verification-bubble {
+    --verification-bubble-bg: #172536;
+    --verification-bubble-border: #526579;
+
+    overflow: visible !important;
+    background: var(--verification-bubble-bg) !important;
+    border: 1px solid var(--verification-bubble-border) !important;
+    color: rgba(241, 245, 249, 0.82) !important;
+    border-radius: 11px !important;
+    font-size: 12px !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.01em;
+    box-shadow: 0 5px 18px rgba(0, 0, 0, 0.16);
+  }
+
+  body .verification-bubble[data-appearance="light"] {
+    --verification-bubble-bg: #f8fafc;
+    --verification-bubble-border: #cbd5e1;
+    color: rgba(30, 41, 59, 0.82) !important;
+  }
+
+  body .verification-bubble::after {
+    content: "";
+    position: absolute;
+    left: var(--verification-arrow-x, 50%);
+    width: 9px;
+    height: 9px;
+    background: var(--verification-bubble-bg);
+    transform: translateX(-50%) rotate(45deg);
+    pointer-events: none;
+  }
+
+  body .verification-bubble[data-placement="above"]::after {
+    bottom: -5px;
+    border-right: 1px solid var(--verification-bubble-border);
+    border-bottom: 1px solid var(--verification-bubble-border);
+  }
+
+  body .verification-bubble[data-placement="below"]::after {
+    top: -5px;
+    border-left: 1px solid var(--verification-bubble-border);
+    border-top: 1px solid var(--verification-bubble-border);
+  }
+}
+
+
+/* NOTMARK_UNIFIED_PROFILE_STATUS */
+
+.student-profile-header .nm-online-mobile {
+  display: none !important;
+}
+
+.nm-profile-status-group {
+  display: contents;
+}
+
+@media (max-width: 650px) {
+
+  .student-profile-header .nm-online-desktop {
+    display: none !important;
+  }
+
+  .student-profile-header .nm-profile-status-group {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    margin: 12px 0 4px;
+    padding: 11px 12px;
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    border-radius: 13px;
+    background: rgba(148, 163, 184, 0.055);
+  }
+
+  .student-profile-header
+  .nm-profile-status-group .nm-online-mobile,
+
+  .student-profile-header
+  .nm-profile-status-group .student-profile-hero-status,
+
+  .student-profile-header
+  .nm-profile-status-group [data-account-status] {
+    position: static !important;
+    inset: auto !important;
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: flex-start;
+    flex: 0 1 auto;
+    width: auto !important;
+    max-width: 100%;
+    min-width: 0;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    font-size: 12px !important;
+    gap: 6px;
+    transform: none !important;
+  }
+
+  .nm-profile-status-group
+  .student-profile-live-users__live {
+    display: none !important;
+  }
+
+  .nm-profile-status-group
+  .student-profile-live-users__label,
+
+  .nm-profile-status-group
+  .student-profile-live-users__count {
+    font-size: 12px !important;
+  }
+
+  .nm-profile-status-group
+  [data-account-status="Suspended"] {
+    color: #b45309 !important;
+  }
+
+  .student-app-shell[data-theme="dark"]
+  .nm-profile-status-group
+  [data-account-status="Suspended"] {
+    color: #fde68a !important;
+  }
+
+  .nm-profile-status-group svg {
+    flex-shrink: 0;
+  }
+}
+
+/* NOTMARK_UNIFIED_PROFILE_STATUS_END */
+
+
+/* NOTMARK_UNIVERSITY_GUIDANCE */
+
+.nm-university-guidance-mobile {
+  display: none;
+}
+
+@media (max-width: 650px) {
+  .nm-university-guidance-desktop {
+    display: none;
+  }
+
+  .nm-university-guidance-mobile {
+    display: block;
+    max-width: 100%;
+    min-width: 0;
+    font-size: clamp(10px, 2.8vw, 11px);
+    font-weight: 400;
+    line-height: 1.45;
+    letter-spacing: -0.15px;
+    opacity: 0.72;
+    white-space: nowrap;
+  }
+}
+
+/* NOTMARK_UNIVERSITY_GUIDANCE_END */
+
+
+/* NOTMARK_FORM_DIMENSION_FIX */
+@media (max-width: 760px) {
+
+  .student-profile-page
+  .student-verification-form
+  :is(
+    .university-autocomplete__control,
+    input[type="date"],
+    input[type="file"]
+  ) {
+    box-sizing: border-box !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+
+    height: 50px !important;
+    min-height: 50px !important;
+    max-height: 50px !important;
+
+    border-width: 1px !important;
+    border-radius: 12px !important;
+  }
+
+  .student-profile-page
+  .student-verification-form
+  .university-autocomplete__control {
+    display: flex;
+    align-items: center;
+    padding-block: 0 !important;
+  }
+
+  .student-profile-page
+  .student-verification-form
+  .university-autocomplete__editor {
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 0;
+    max-height: 48px;
+  }
+}
+/* NOTMARK_FORM_DIMENSION_FIX_END */

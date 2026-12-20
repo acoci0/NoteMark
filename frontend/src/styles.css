@@ -42280,3 +42280,132 @@ button:focus-visible {
 .note-request-field :is(input[type="text"], select):enabled {
   border-color: var(--student-text) !important;
 }
+
+
+/* NOTMARK_FRONTEND_75_MOBILE_FORM */
+@media (max-width: 760px) {
+
+  .student-profile-page .student-verification-form {
+    --nm-mobile-field-height: 50px;
+    --nm-mobile-field-radius: 12px;
+    --nm-mobile-field-border:
+      rgba(var(--student-accent-rgb), .32);
+  }
+
+  .student-profile-page .student-verification-form
+  .student-form-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .student-profile-page .student-verification-form label {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .student-profile-page .student-verification-form
+  :is(
+    .university-autocomplete__control,
+    input[type="date"],
+    input[type="file"]
+  ) {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: var(--nm-mobile-field-height);
+    min-height: var(--nm-mobile-field-height);
+    border: 1px solid var(--nm-mobile-field-border);
+    border-radius: var(--nm-mobile-field-radius);
+    padding: 0 12px;
+    font-size: 14px;
+    transition:
+      border-color 180ms ease,
+      box-shadow 180ms ease;
+  }
+
+  .student-profile-page .student-verification-form
+  .university-autocomplete__control {
+    display: flex;
+    align-items: center;
+  }
+
+  .student-profile-page .student-verification-form
+  .university-autocomplete__editor {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 14px;
+  }
+
+  .student-profile-page .student-verification-form
+  input[type="date"] {
+    display: block;
+    appearance: none;
+    -webkit-appearance: none;
+  }
+
+  .student-profile-page .student-verification-form
+  input[type="date"]::-webkit-date-and-time-value {
+    text-align: left;
+  }
+
+  .student-profile-page .student-verification-form
+  input[type="file"] {
+    padding: 8px;
+  }
+
+  .student-profile-page .student-verification-form
+  input[type="file"]::file-selector-button {
+    height: 32px;
+    margin-inline-end: 8px;
+    padding: 0 10px;
+    border: 1px solid var(--nm-mobile-field-border);
+    border-radius: 8px;
+    background: rgba(var(--student-accent-rgb), .10);
+    color: var(--student-text);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .student-profile-page .student-verification-form
+  .student-file-field {
+    margin-top: 16px;
+  }
+
+  .student-profile-page .student-verification-form
+  :is(
+    .university-autocomplete__control,
+    input[type="date"],
+    input[type="file"]
+  ):focus-within {
+    border-color: var(--student-accent);
+    box-shadow:
+      0 0 0 2px rgba(var(--student-accent-rgb), .10);
+  }
+
+  .student-profile-page .student-verification-form
+  .university-autocomplete__control:has(
+    [aria-disabled="true"]
+  ) {
+    opacity: .65;
+  }
+
+  .student-app-shell[data-motion="off"]
+  .student-verification-form * {
+    transition: none;
+  }
+}
+
+@media (max-width: 760px) and
+       (prefers-reduced-motion: reduce) {
+  .student-profile-page .student-verification-form * {
+    transition: none;
+  }
+}
+/* NOTMARK_FRONTEND_75_MOBILE_FORM_END */

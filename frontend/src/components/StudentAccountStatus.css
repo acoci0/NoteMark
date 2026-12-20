@@ -45,3 +45,23 @@
     font-size: 0.76rem;
   }
 }
+
+
+.nm-mobile-account-label {
+  display: none;
+}
+
+@media (max-width: 650px) {
+  .student-profile-hero-status .nm-mobile-account-label {
+    display: inline;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .student-profile-hero-status
+  .student-profile-hero-status__badge,
+  .student-profile-hero-status
+  .student-profile-hero-status__label {
+    display: none !important;
+  }
+}
