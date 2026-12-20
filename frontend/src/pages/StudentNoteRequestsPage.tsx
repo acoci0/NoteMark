@@ -522,7 +522,7 @@ export default function StudentNoteRequestsPage({
           </p>
         </div>
 
-        {requestedId && <Link className="secondary-button" to="/student/note-requests">Tüm taleplerime dön</Link>}
+        {requestedId && <Link className="secondary-button nm-action nm-return-requests-action" to="/student/note-requests">Tüm taleplerime dön</Link>}
       </header>
 
       {notice && (

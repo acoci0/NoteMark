@@ -3161,7 +3161,7 @@ function StudentVerificationStatus({
 }) {
   if (status === "Approved") {
     return (
-      <span className="student-status student-status--approved">
+      <span className="student-status student-status--approved nm-compact-status nm-compact-status--verified">
         <CheckCircle2 size={15} />
         Doğrulandı
       </span>
