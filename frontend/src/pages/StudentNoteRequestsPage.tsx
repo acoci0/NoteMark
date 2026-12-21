@@ -47,6 +47,11 @@ type ApiErrorResponse = {
 
 type RequestAction = "pause" | "resume";
 
+const shortDeadline = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Istanbul", day: "2-digit", month: "2-digit", year: "numeric",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
 export default function StudentNoteRequestsPage({
   view = "all",
 }: {
@@ -496,7 +501,7 @@ export default function StudentNoteRequestsPage({
   }).filter((request) => view !== "paused" || !!requestedId || request.lifecycleStatus === "Paused");
 
   return (
-    <div className="student-requests-page">
+    <div className="student-requests-page" data-view={view}>
       <header className="student-requests-header">
         <div>
           <span className="section-kicker">
@@ -628,13 +633,13 @@ export default function StudentNoteRequestsPage({
                     <p>
                       {request.topic}
                     </p>
-                    <span className={`notmark-request-state notmark-request-state--${request.lifecycleStatus.toLowerCase()}`}>
+                    <span className={`notmark-request-state notmark-request-state--${view === "all" && request.lifecycleStatus === "Closed" && request.expiredAt ? "expired" : request.lifecycleStatus.toLowerCase()}`}>
                       {request.lifecycleStatus === "Active" ? "Aktif"
                         : request.lifecycleStatus === "Paused" ? "Beklemede" : request.expiredAt ? "Süresi doldu" : "Kapalı"}
                     </span>
                   </div>
 
-                  <div className="student-request-card__price">
+                  {view === "paused" && <div className="student-request-card__price">
                     <span>
                       Önerilen fiyat
                     </span>
@@ -645,12 +650,14 @@ export default function StudentNoteRequestsPage({
                       {request.suggestedMaxPrice}
                       {" TL"}
                     </strong>
-                  </div>
+                  </div>}
                 </div>
 
                 <div className="student-request-card__academic">
                   <NoteRequestPriorityBadge priority={request.priority} />
-                  {request.expiresAt && <span>Son gün: <time dateTime={request.expiresAt}>{formatRequestDeadline(request.expiresAt)}</time></span>}
+                  {request.expiresAt && <span>Son gün: <time dateTime={request.expiresAt}>{view === "all" && !requestedId
+                    ? shortDeadline.format(new Date(request.expiresAt)).replace(", ", " ").replace(":", ".")
+                    : formatRequestDeadline(request.expiresAt)}</time></span>}
                   <span>
                     <GraduationCap size={14} />
                     {request.universityName}
@@ -731,6 +738,7 @@ export default function StudentNoteRequestsPage({
                 <StudentRequestProgressPanel
                   key={`${request.id}:${requestedId ?? "list"}`}
                   requestId={request.id}
+                  suggestion={view === "all" ? `${request.suggestedMinPrice}–${request.suggestedMaxPrice} TL` : undefined}
                   progress={progressById[request.id]}
                   failed={progressFailed || (Object.keys(progressById).length > 0 && !progressById[request.id])}
                   initiallyOpen={requestedId === request.id}

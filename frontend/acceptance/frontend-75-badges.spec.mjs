@@ -1,12 +1,14 @@
 import { test, expect } from '@playwright/test';
 
+const fixtureTime = Date.now();
 const requestBase = {
   id: '11111111-1111-4111-8111-111111111111', universityName: 'Test Üniversitesi',
   departmentName: 'Matematik', courseName: 'Analiz II', classLevel: 2,
   topic: 'İntegral Teknikleri', contentType: 'NoteOnly', questionCount: null,
   additionalNotes: '', suggestedMinPrice: 90, suggestedMaxPrice: 140,
   lifecycleStatus: 'Active', priority: 'Normal', hasActiveSubmission: false,
-  createdAt: '2026-12-07T12:00:00Z', expiresAt: '2026-12-21T12:00:00Z',
+  createdAt: new Date(fixtureTime - 86_400_000).toISOString(),
+  expiresAt: new Date(fixtureTime + 13 * 86_400_000).toISOString(),
   expiredAt: null, spotlightUntil: null,
 };
 const verification = [{
@@ -457,10 +459,9 @@ for (const theme of ['light', 'dark']) {
         if (width <= 650) {
           const title = await request.locator('.student-request-card__title').boundingBox();
           const icon = await request.locator('.student-request-card__icon').boundingBox();
-          const price = await request.locator('.student-request-card__price').boundingBox();
+          await expect(request.locator('.student-request-card__price')).toHaveCount(0);
           expect(Math.abs(title.y - icon.y)).toBeLessThan(4);
-          expect(Math.abs(title.x - price.x)).toBeLessThan(1);
-          expect(price.x + price.width).toBeLessThanOrEqual(width + 1);
+          expect(title.x + title.width).toBeLessThanOrEqual(width + 1);
         }
         await testInfo.attach('UI-06-requests', {
           body: await page.screenshot({ path: testInfo.outputPath('UI-06-requests.png') }),
