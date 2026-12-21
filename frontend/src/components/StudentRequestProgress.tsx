@@ -26,6 +26,7 @@ type ProgressPanelProps = {
   requestId: string;
   progress?: StudentRequestProgress;
   failed: boolean;
+  suggestion?: string;
   initiallyOpen?: boolean;
 };
 
@@ -34,7 +35,7 @@ export default function StudentRequestProgressPanel(props: ProgressPanelProps) {
 }
 
 function RequestProgressContent({
-  requestId, progress, failed, initiallyOpen = false,
+  requestId, progress, failed, suggestion, initiallyOpen = false,
 }: ProgressPanelProps) {
   const [open, setOpen] = useState(initiallyOpen);
   const [notes, setNotes] = useState<StudentReadyNote[] | null>(null);
@@ -156,6 +157,9 @@ function RequestProgressContent({
                   <p>{note.courseName}{note.topic ? ` · ${note.topic}` : ""}</p>
                   <p>{contentLabels[note.contentType]} · {date.format(new Date(note.pdfGeneratedAt))} · {price.format(note.salePrice)}</p>
                 </div>
+                {suggestion && <span className="request-suggestion">
+                  Talebin önerilen fiyatı: <strong>{suggestion}</strong>
+                </span>}
               </article>)}
         </div>}
       </>}

@@ -378,13 +378,13 @@
     .student-app-shell .student-appbar
     .student-appbar__inner .student-main-nav {
       display: flex !important;
-      flex: 0 0 100% !important;
+      flex: 0 0 100vw !important;
       flex-wrap: nowrap !important;
       align-items: center !important;
       justify-content: flex-start !important;
       gap: 8px !important;
-      width: 100% !important;
-      max-width: 100% !important;
+      width: 100vw !important;
+      max-width: 100vw !important;
       min-width: 0 !important;
       box-sizing: border-box;
       overflow-x: auto !important;
@@ -393,8 +393,11 @@
       -webkit-overflow-scrolling: touch;
       scrollbar-width: none;
       scroll-behavior: auto;
-      padding: 8px 4px !important;
-      margin: 0 !important;
+      padding: 32px 22px !important;
+      /* Match the header inset, leaving the glow outside the button row. */
+      margin: -24px calc(50% - 50vw) !important;
+      scroll-padding-inline: 12px;
+      scroll-snap-type: none;
     }
 
     .student-app-shell .student-main-nav::-webkit-scrollbar {
@@ -719,3 +722,61 @@
   }
 }
 /* NOTMARK_FORM_DIMENSION_FIX_END */
+
+@media (min-width: 651px) {
+  .student-requests-page[data-view="all"] .student-request-card__top {
+    grid-template-columns: 48px minmax(0, 1fr);
+  }
+}
+
+.student-requests-page[data-view="all"] .request-suggestion {
+  padding: 8px 12px;
+  border: 1px solid rgba(var(--student-accent-rgb), .38);
+  border-radius: 12px;
+  background: rgba(var(--student-accent-rgb), .09);
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+}
+
+.student-requests-page[data-view="all"] .request-suggestion strong {
+  display: inline-block;
+}
+
+.student-requests-page[data-view="all"] .notmark-request-state--active {
+  --badge-light: #075531;
+  --badge-dark: #98ffc3;
+  --badge-border: #239655;
+  --badge-fill: #dbf9e4;
+  --badge-night: #103c27;
+}
+.student-requests-page[data-view="all"] .notmark-request-state--paused {
+  --badge-light: #8c3006;
+  --badge-dark: #ffb47e;
+  --badge-border: #e57630;
+  --badge-fill: #ffeadb;
+  --badge-night: #50240f;
+}
+.student-requests-page[data-view="all"] .notmark-request-state--closed {
+  --badge-light: #374151;
+  --badge-dark: #e2e4e8;
+  --badge-border: #89919c;
+  --badge-fill: #edf0f3;
+  --badge-night: #343941;
+}
+.student-requests-page[data-view="all"] .notmark-request-state--expired {
+  --badge-light: #991b28;
+  --badge-dark: #ffadb1;
+  --badge-border: #dc4b56;
+  --badge-fill: #ffe4e6;
+  --badge-night: #511b24;
+}
+/* Override the legacy theme selector that also matches expired requests. */
+#root .student-app-shell .student-requests-page[data-view="all"] .notmark-request-state {
+  background: var(--badge-fill);
+  border-color: var(--badge-border);
+  color: var(--badge-light);
+}
+#root .student-app-shell[data-theme="dark"] .student-requests-page[data-view="all"] .notmark-request-state {
+  background: var(--badge-night);
+  color: var(--badge-dark);
+}
