@@ -12,7 +12,7 @@ async function setup(page, opts={}) {
   await page.emulateMedia({reducedMotion:'reduce'});
   await page.addInitScript(()=>{
     localStorage.setItem('notmarket_student_token','i13-test-only');
-    localStorage.setItem('notmarket_student_profile',JSON.stringify({id:'44444444-4444-4444-8444-444444444444',email:'qa@example.invalid',displayName:'QA öğrenci',role:'Student'}));
+    localStorage.setItem('notmarket_student_profile',JSON.stringify({id:'44444444-4444-4444-8444-444444444444',email:'qa@example.invalid',displayName:'ipek ışık coci',role:'Student'}));
   });
   await page.route(u=>u.pathname.startsWith('/api/'),async route=>{
     const request=route.request(), path=new URL(request.url()).pathname;
@@ -50,7 +50,7 @@ async function setup(page, opts={}) {
   return state;
 }
 async function openForm(page){
-  await page.getByRole('button',{name:'Yeni üniversite ekle'}).click();
+  await page.getByRole('button',{name:'Yeni Kayıt Ekle'}).click();
   for(const [field,result,query] of [['notmarket-university-search','university-search-results','QA'],['notmarket-academic-unit-search','academic-unit-search-results','QA'],['notmarket-academic-program-search','academic-program-search-results','QA']]) {
     await page.locator('#'+field).fill(query);
     await page.locator('#'+result).getByRole('option').first().click();
@@ -72,7 +72,7 @@ test('I13: native invalid form has visible field errors, no upload; Istanbul cal
   const date=page.locator(dateInput), file=page.locator(fileInput);
   await expect(date).toHaveAttribute('min','2026-11-14');
   await expect(date).toHaveAttribute('max','2026-12-14');
-  await expect(page.locator('#i13-date-help')).toContainText('düzenlenme / veriliş');
+  await expect(page.locator('#i13-date-help')).toContainText('Son 30 gün');
   await file.setInputFiles(fixture);
   await click(page);
   await expect(page.locator('#i13-date-error')).toContainText('Belge tarihini seçmelisiniz');
@@ -152,7 +152,7 @@ test('I13: committed response lost, first GET fails, status-only recovery and re
   expect(state.posts).toBe(1);expect(state.records).toHaveLength(1);
   await page.reload();await expect(page.locator('.student-verification-card')).toContainText('İncelemede');
   await expect(check).toBeEnabled();
-  await expect(page.getByRole('button',{name:'Yeni üniversite ekle'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Yeni Kayıt Ekle'})).toBeDisabled();
   await check.click();await expect(check).toBeEnabled();expect(state.posts).toBe(1);
 });
 test('I13: pending approved rejected cards show distinct guidance after reload',async({page})=>{
@@ -167,6 +167,8 @@ test('I13: pending approved rejected cards show distinct guidance after reload',
       const description = page.locator('.verification-bubble');
       await toggle.click();
       await expect(description).toBeVisible();
+      await expect(description.locator('svg')).toHaveCount(0);
+      await expect(description).toHaveCSS('text-align','center');
       await expect(description).toHaveText([
         'Belgeniz Kontrol Ediliyor', 'Doğrulanmış Belge', 'Reddedilmiş Belge'
       ][index]);
@@ -212,4 +214,46 @@ test('I13: definite rejection permits corrected explicit retry',async({page})=>{
   await click(page);
   await expect(page.getByText('Öğrenci belgeniz incelemeye gönderildi.',{exact:true})).toBeVisible();
   expect(state.posts).toBe(2);expect(state.records).toHaveLength(1);
+});
+
+test('I13: clear academic selections, reset dependent IDs and select again', async ({page}) => {
+  const state = await setup(page);
+  await openForm(page);
+  const form = page.locator('form.student-verification-form');
+  await expect(page.locator('.student-profile-header h1 > span')).toHaveText('İpek Işık Coci');
+  await expect(form.locator('h3')).toHaveText('Yeni Öğrencilik Kaydı');
+  await expect(form.locator('.registration-help')).toHaveCount(5);
+  await expect(page.locator('.student-section-heading p')).toHaveCount(0);
+  const fields = form.locator('[role=combobox]');
+  const hidden = form.locator('input[type=hidden]');
+  const labels = ['Üniversite', 'Fakülte', 'Bölüm'];
+  for (const index of [2, 1, 0]) {
+    const field = fields.nth(index);
+    await form.getByRole('button', {name: labels[index] + ' seçimini temizle'}).click();
+    await expect(field).toBeFocused();
+    for (let i = 0; i < 3; i++) {
+      await expect(fields.nth(i)).toHaveText(i < index ? names[i] : '');
+      await expect(hidden.nth(i)).toHaveValue(i < index ? ids[i] : '');
+      if (i > index) await expect(fields.nth(i)).toHaveAttribute('aria-disabled','true');
+    }
+    for (let i = index; i < 3; i++) {
+      await fields.nth(i).fill('QA');
+      await form.getByRole('option').first().click();
+      await expect(hidden.nth(i)).toHaveValue(ids[i]);
+    }
+  }
+  for (const index of [2, 1, 0]) {
+    const field = fields.nth(index);
+    await field.focus();
+    await field.press('ControlOrMeta+a');
+    await field.press('Backspace');
+    await expect(field).toBeEmpty();
+    await expect(hidden.nth(index)).toHaveValue('');
+    await field.fill('A');
+    await field.press('End');
+    await field.press('Backspace');
+    await expect(field).toHaveJSProperty('childElementCount', 0);
+    await expect(field).toHaveText('');
+  }
+  expect(state.posts).toBe(0);
 });

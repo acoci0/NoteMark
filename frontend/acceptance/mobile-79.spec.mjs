@@ -117,15 +117,8 @@ for (const theme of ['light', 'dark']) {
         await cardLayout(page, 'note-submissions', '.note-submission-status', statuses.length, mobile);
 
         const header = await visit(page, 'earnings', '.student-earnings-heading');
-        const heading = await frame(header.locator('h1'));
-        const summary = await frame(header.locator('.student-earnings-heading__badge'));
-        expect(heading.right).toBeLessThanOrEqual(summary.left);
-        await expect(header).toHaveCSS('display', mobile ? 'grid' : 'flex');
-        if (mobile) {
-          expect(Math.abs(heading.top + heading.height / 2 - summary.top - summary.height / 2))
-            .toBeLessThanOrEqual(1);
-          expect((await frame(header.locator('p'))).top).toBeGreaterThanOrEqual(summary.bottom);
-        }
+        await expect(header.locator('h1')).toHaveText('Finansal Panel');
+        await expect(header.locator('.student-earnings-heading__badge')).toHaveCount(0);
         await fits(page);
 
         const profile = await visit(page, 'profile', '.student-profile-header');
@@ -141,7 +134,7 @@ for (const theme of ['light', 'dark']) {
           await expect(profile.locator('.nm-online-desktop')).toBeVisible();
         }
 
-        await page.getByRole('button', { name: 'Yeni üniversite ekle' }).click();
+        await page.getByRole('button', { name: 'Yeni Kayıt Ekle' }).click();
         const form = page.locator('form.student-verification-form');
         const editors = form.locator('.university-autocomplete__editor');
         await expect(editors).toHaveCount(3);
@@ -196,7 +189,7 @@ for (const [theme, accent] of [['light', 'green'], ['dark', 'yellow']]) {
       await expect(profile.locator('.student-profile-hero-status')).toBeVisible();
       await expect(profile.locator('.student-profile-live-users__count:visible')).toHaveText('7');
       await capture(profile, '06-account');
-      await page.getByRole('button', { name: 'Yeni üniversite ekle' }).click();
+      await page.getByRole('button', { name: 'Yeni Kayıt Ekle' }).click();
       await capture(page.locator('form.student-verification-form .student-form-grid'), '07-fields');
     });
   }

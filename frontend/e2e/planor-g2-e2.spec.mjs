@@ -166,3 +166,25 @@ for (const buttonName of ['Kapat', 'Vazgeç']) {
     await expect(title).toHaveValue('Lineer Cebir - İntegral Teknikleri');
   });
 }
+
+for (const width of [320, 375, 390, 414]) {
+  test(`Student date controls fit the form at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({width, height: 900});
+    await setup(page);
+    await page.goto('/student/note-requests/new');
+    await page.locator('select').filter({hasText: 'Ders tarihine göre'}).selectOption('date');
+    const mode = page.locator('select').filter({hasText: 'Tek gün'});
+    const date = page.locator('.note-request-field input[type=date]');
+    await date.fill('2026-12-16');
+    const reference = await mode.boundingBox();
+    for (const control of [date, page.locator('.lesson-range__trigger')]) {
+      if (control !== date) await mode.selectOption('range');
+      await expect(control).toBeVisible();
+      const rect = await control.boundingBox();
+      expect(Math.abs(rect.x - reference.x)).toBeLessThanOrEqual(1);
+      expect(Math.abs(rect.width - reference.width)).toBeLessThanOrEqual(1);
+      if (control === date) expect(rect.height).toBe(reference.height);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  });
+}

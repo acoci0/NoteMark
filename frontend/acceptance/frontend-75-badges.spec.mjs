@@ -288,58 +288,9 @@ for (const theme of ['light', 'dark']) {
         }
 
 
-        const mobileGuidance = page.locator(
-          '.nm-university-guidance-mobile'
-        );
-
-        const desktopGuidance = page.locator(
-          '.nm-university-guidance-desktop'
-        );
-
-        if (width <= 650) {
-          await expect(mobileGuidance).toBeVisible();
-          await expect(desktopGuidance).toBeHidden();
-
-          await expect(mobileGuidance).toHaveText(
-            'Her onaylı bölüm ayrı akademik yetki sağlar.'
-          );
-
-          const geometry = await mobileGuidance.evaluate(el => {
-            const style = getComputedStyle(el);
-            const range = document.createRange();
-
-            range.selectNodeContents(el);
-
-            const text = range.getBoundingClientRect();
-            const box = el.getBoundingClientRect();
-
-            return {
-              fits: text.left >= box.left - 1 &&
-                    text.right <= box.right + 1,
-              textHeight: text.height,
-              lineHeight: parseFloat(style.lineHeight),
-              opacity: parseFloat(style.opacity),
-              fontSize: parseFloat(style.fontSize),
-              nowrap: style.whiteSpace
-            };
-          });
-
-          expect(geometry.fits).toBe(true);
-          expect(geometry.textHeight)
-            .toBeLessThanOrEqual(geometry.lineHeight + 2);
-
-          expect(geometry.nowrap).toBe('nowrap');
-          expect(geometry.opacity).toBeLessThan(1);
-          expect(geometry.fontSize).toBeGreaterThanOrEqual(10);
-
-        } else {
-          await expect(mobileGuidance).toBeHidden();
-          await expect(desktopGuidance).toBeVisible();
-
-          await expect(desktopGuidance).toHaveText(
-            'Onaylanan her bölüm NotMark içerisinde ayrı akademik yetki sağlar.'
-          );
-        }
+        const section = page.locator('.student-profile-section .student-section-heading');
+        await expect(section.locator('h2')).toHaveCSS('text-align', 'center');
+        await expect(section.locator('p')).toHaveCount(0);
 
         const badge = verificationCard.locator('.nm-compact-status--verified');
         const trigger = verificationCard.locator('.verification-toggle');
@@ -370,7 +321,9 @@ for (const theme of ['light', 'dark']) {
               if (accent === 'green' && testInfo.project.name === 'mobile-webkit') {
                 await page.screenshot({path:testInfo.outputPath('status-open.png')});
               }
-              await bubble.click({position:{x:Math.floor(box.width)-18,y:15}});
+              await expect(bubble.locator('svg')).toHaveCount(0);
+              await expect(bubble).toHaveCSS('text-align', 'center');
+              await trigger.click();
             }
             if (action === 'outside') await verificationCard.locator('h3').click();
             if (action === 'escape') await page.keyboard.press('Escape');
@@ -644,7 +597,7 @@ for (const theme of ['light', 'dark']) {
         );
 
         const openForm = page.getByRole('button', {
-          name: 'Yeni üniversite ekle',
+          name: 'Yeni Kayıt Ekle',
           exact: true
         });
 

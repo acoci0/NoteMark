@@ -99,35 +99,8 @@
     font-size: 11px;
   }
 
-  .student-earnings-page .student-earnings-heading {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 8px;
-    row-gap: 0;
-  }
-
-  .student-earnings-heading > div:first-child {
-    display: contents;
-  }
-
-  .student-earnings-heading > div:first-child > :is(span, p) {
-    grid-column: 1 / -1;
-  }
-
   .student-earnings-page .student-earnings-heading h1 {
-    grid-area: 2 / 1;
-    align-self: center;
     font-size: clamp(22px, 7.2vw, 31px) !important;
-  }
-
-  .student-earnings-heading .student-earnings-heading__badge {
-    grid-area: 2 / 2;
-    align-self: center;
-    justify-self: end;
-    gap: 5px;
-    min-height: 34px;
-    padding: 0 clamp(7px, 2.4vw, 12px) !important;
-    white-space: nowrap;
   }
 
   .student-profile-page .student-profile-header > .student-profile-stats {
@@ -268,8 +241,8 @@
     display: block;
     box-sizing: border-box;
     width: max-content;
-    min-height: 46px;
-    padding: 14px 42px 12px 15px;
+    min-height: 34px;
+    padding: 8px 12px;
     border: 1px solid rgb(100 116 139 / 24%);
     border-radius: 16px;
     background: rgb(250 252 255 / 90%);
@@ -277,8 +250,8 @@
     box-shadow: 0 6px 22px rgb(3 12 27 / 14%);
     -webkit-backdrop-filter: blur(14px);
     backdrop-filter: blur(14px);
-    font: 500 13px/1.45 system-ui, sans-serif;
-    text-align: left;
+    font: 500 11px/1.45 system-ui, sans-serif;
+    text-align: center;
     overflow-wrap: anywhere;
     cursor: pointer;
   }
@@ -287,13 +260,6 @@
     color: #f1f5f9;
     background: rgb(31 44 61 / 88%);
     border-color: rgb(203 213 225 / 23%);
-  }
-
-  .verification-bubble svg {
-    position: absolute;
-    top: 8px;
-    right: 9px;
-    opacity: .82;
   }
 
   .verification-bubble:focus-visible {
@@ -463,8 +429,8 @@
     background: var(--verification-bubble-bg) !important;
     border: 1px solid var(--verification-bubble-border) !important;
     color: rgba(241, 245, 249, 0.82) !important;
-    border-radius: 11px !important;
-    font-size: 12px !important;
+    border-radius: 10px !important;
+    font-size: 11px !important;
     font-weight: 500 !important;
     letter-spacing: 0.01em;
     box-shadow: 0 5px 18px rgba(0, 0, 0, 0.16);
@@ -597,33 +563,6 @@
 }
 
 /* NOTMARK_UNIFIED_PROFILE_STATUS_END */
-
-
-/* NOTMARK_UNIVERSITY_GUIDANCE */
-
-.nm-university-guidance-mobile {
-  display: none;
-}
-
-@media (max-width: 650px) {
-  .nm-university-guidance-desktop {
-    display: none;
-  }
-
-  .nm-university-guidance-mobile {
-    display: block;
-    max-width: 100%;
-    min-width: 0;
-    font-size: clamp(10px, 2.8vw, 11px);
-    font-weight: 400;
-    line-height: 1.45;
-    letter-spacing: -0.15px;
-    opacity: 0.72;
-    white-space: nowrap;
-  }
-}
-
-/* NOTMARK_UNIVERSITY_GUIDANCE_END */
 
 
 /* NOTMARK_FORM_DIMENSION_FIX */
@@ -790,4 +729,89 @@
   .student-requests-page .student-request-card__top {
     grid-template-columns: 48px minmax(0, 1fr) auto;
   }
+}
+
+.student-profile-page .student-profile-header h1 > span {
+  overflow-wrap: anywhere;
+}
+
+.student-profile-page .student-section-heading {
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+.student-profile-page .student-section-heading > div {
+  width: 100%;
+  text-align: center;
+}
+.student-profile-page .student-section-heading h2 {
+  margin: 0;
+  text-align: center;
+}
+#root .student-verification-form .registration-help {
+  display: block;
+  font-size: .75rem;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--student-muted);
+  letter-spacing: normal;
+  opacity: 1;
+}
+#root .student-verification-form button.university-selected-indicator {
+  pointer-events: auto;
+  cursor: pointer;
+  gap: 3px;
+  flex-shrink: 0;
+  min-height: 30px !important;
+}
+#root .student-verification-form button.university-selected-indicator:focus-visible {
+  outline: 2px solid var(--student-accent-strong);
+  outline-offset: 2px;
+}
+
+.note-request-panel :is(.note-request-field, .request-date-range, .lesson-range) {
+  min-width: 0;
+  max-width: 100%;
+}
+.note-request-panel .lesson-range {
+  inline-size: 100%;
+  grid-template-columns: minmax(0, 1fr);
+}
+.note-request-panel :is(input[type="date"], .lesson-range__trigger) {
+  box-sizing: border-box;
+  min-width: 0 !important;
+  width: 100%;
+  max-width: 100%;
+  min-height: 52px;
+  border-radius: var(--note-request-control-radius);
+  -webkit-appearance: none;
+  appearance: none;
+}
+.note-request-panel input[type="date"]::-webkit-date-and-time-value {
+  text-align: left;
+  min-width: 0;
+}
+
+#root .note-submissions-page .nm-compact-status[data-status="Approved"] {
+  --status-bg: #dbf9e4;
+  --status-ink: #075531;
+  --status-line: #239655;
+}
+#root .note-submissions-page .nm-compact-status[data-status="PdfGenerationFailed"] {
+  --status-bg: #ffe4e6;
+  --status-ink: #991b28;
+  --status-line: #dc4b56;
+}
+#root [data-theme="dark"] .note-submissions-page .nm-compact-status[data-status="Approved"] {
+  --status-bg: #103c27;
+  --status-ink: #98ffc3;
+}
+#root [data-theme="dark"] .note-submissions-page .nm-compact-status[data-status="PdfGenerationFailed"] {
+  --status-bg: #511b24;
+  --status-ink: #ffadb1;
+}
+#root .note-submissions-page .nm-compact-status:is([data-status="Approved"], [data-status="PdfGenerationFailed"]) {
+  background: var(--status-bg) !important;
+  color: var(--status-ink) !important;
+  border-color: var(--status-line) !important;
 }

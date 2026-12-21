@@ -754,7 +754,7 @@ export default function StudentNoteRequestPage() {
                         onChange={(event) => setSingleDate(event.target.value)} required />
                     </label>
                   ) : (
-                    <div ref={rangeFieldRef}>
+                    <div className="request-date-range" ref={rangeFieldRef}>
                       <LessonDateRangePicker
                         value={lessonRange}
                         error={rangeError}
