@@ -211,7 +211,7 @@ test.describe('G1 lifecycle acceptance', () => {
       )).toBe('America/New_York');
 
       const hint = page.locator('.notmark-pause-expiry-hint');
-      const deadlineLabel = page.getByText('Son gün:', {
+      const deadlineLabel = page.getByText('Son Gün:', {
         exact: false
       });
 
@@ -231,17 +231,7 @@ test.describe('G1 lifecycle acceptance', () => {
           await expect(time).toBeVisible();
           await expect(deadlineLabel).toBeVisible();
 
-          const expected = await page.evaluate(value => {
-            return new Intl.DateTimeFormat('tr-TR', {
-              timeZone: 'Europe/Istanbul',
-              hour: '2-digit',
-              minute: '2-digit',
-              hourCycle: 'h23'
-            }).format(new Date(value));
-          }, expiry);
-
-          await expect(time).toContainText(expected);
-          await expect(time).toContainText('TSİ');
+          await expect(time).toHaveText('21/12/2026');
 
           if (!original) original = await time.innerText();
 

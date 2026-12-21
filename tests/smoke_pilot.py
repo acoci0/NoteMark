@@ -2678,9 +2678,22 @@ def run():
             amounts=sql("""SELECT "GrossAmount","PlatformCommissionAmount","SellerEarningAmount" FROM "Orders" WHERE "Id" = :'id'::uuid;""",id=second['id'])
             gross,commission,seller_share=map(Decimal,amounts.split('|'))
             assert gross==Decimal('112.50') and commission==Decimal('22.50') and seller_share==Decimal('90.00')
-            # Move only fresh QA rows behind the clock. This test never touches a non-local database.
+            # A deadline earlier today still accepts activity until Istanbul midnight.
             sql("""UPDATE "NoteRequests" SET "CreatedAt"=now()-interval '20 days',
-                    "ExpiresAt"=now()-interval '2 seconds' WHERE "Id" IN (:'a'::uuid,:'b'::uuid,:'c'::uuid,:'d'::uuid);""",
+                    "ExpiresAt"=date_trunc('day', now(), 'Europe/Istanbul')
+                    WHERE "Id"=:'id'::uuid;""", id=priority['id'])
+            last_day=next(r for r in api(request_path+'/marketplace',token=seller)
+                          if r['id']==priority['id'])
+            from zoneinfo import ZoneInfo
+            istanbul=ZoneInfo('Europe/Istanbul')
+            day_start=datetime.datetime.fromisoformat(last_day['expiresAt']).astimezone(istanbul)
+            closes=datetime.datetime.fromisoformat(last_day['closesAt']).astimezone(istanbul)
+            assert day_start.time()==datetime.time.min and closes==day_start+datetime.timedelta(days=1)
+            print('PASS: active on final Istanbul day, closes at next midnight')
+            # Move only the four local QA records to the last second of yesterday.
+            sql("""UPDATE "NoteRequests" SET "CreatedAt"=now()-interval '20 days',
+                    "ExpiresAt"=date_trunc('day', now(), 'Europe/Istanbul')-interval '1 second'
+                    WHERE "Id" IN (:'a'::uuid,:'b'::uuid,:'c'::uuid,:'d'::uuid);""",
                 a=priority['id'],b=normal['id'],c=paused['id'],d=rq['id'])
             after=[r['id'] for r in api(request_path+'/marketplace',token=seller)]
             assert not any(r['id'] in after for r in (priority,normal,paused,rq))

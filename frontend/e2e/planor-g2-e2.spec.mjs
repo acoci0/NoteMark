@@ -65,10 +65,10 @@ async function setup(page, { board, upload, create, attempts, detail, mine, life
 for (const timezoneId of ['Europe/Istanbul', 'UTC', 'America/New_York']) {
   test.describe(`G2 deadline ${timezoneId}`, () => {
     test.use({ timezoneId });
-    test('G2: result, detail and board show identical TSİ time', async ({ page }) => {
+    test('G2: result, detail and board show the same İstanbul date', async ({ page }) => {
       await page.clock.setFixedTime(new Date('2026-12-08T00:00:00Z'));
       await setup(page, { board: route => body(route, [created]) });
-      const expected = '21 Aralık 2026 15:00 TSİ';
+      const expected = '21/12/2026';
       const deadline = page.locator(`time[datetime="${created.expiresAt}"]`).filter({ hasText: expected });
       await page.goto('/student/note-requests/new');
       await page.getByPlaceholder('Örn. Analiz II').fill('Analiz II');

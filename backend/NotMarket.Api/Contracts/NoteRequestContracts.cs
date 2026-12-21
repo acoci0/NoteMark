@@ -53,6 +53,9 @@ public sealed record MarketplaceNoteRequestResponse(
     string Priority,
     DateTimeOffset? ExpiresAt,
     DateTimeOffset? ExpiredAt,
-    DateTimeOffset? SpotlightUntil);
+    DateTimeOffset? SpotlightUntil)
+{
+    public DateTimeOffset? ClosesAt { get; init; }
+}
 
 public sealed record ChangeNoteRequestLifecycleRequest(string Status);

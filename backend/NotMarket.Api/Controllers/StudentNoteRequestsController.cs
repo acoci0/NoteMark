@@ -69,11 +69,12 @@ public sealed class StudentNoteRequestsController(
         var activeVerifications =
             eligibility.ActiveCanonicalFor(sellerId.Value, now);
 
+        var today = NoteRequestExpiry.StartOfDay(now);
         var matchingRequests = await accountPartitions.RequestsForStudent(GetUserId()).AsNoTracking()
             .Where(request => request.BuyerId != sellerId.Value &&
                 request.LifecycleStatus == NoteRequestLifecycle.Active &&
                 (priority == null || request.Priority == tier) &&
-                (request.ExpiresAt == null || request.ExpiresAt > now) &&
+                (request.ExpiresAt == null || request.ExpiresAt >= today) &&
                 (request.Topic != null || request.LessonDateFrom != null) &&
                 request.ContentType != null &&
                 // SV03_CANONICAL_MARKETPLACE
@@ -155,7 +156,11 @@ public sealed class StudentNoteRequestsController(
                             request.LifecycleStatus,
                             request.LessonDateFrom,
                             request.LessonDateTo,
-                            request.Priority.ToString(), request.ExpiresAt, request.ExpiredAt, SpotlightUntil(request)))
+                            request.Priority.ToString(), request.ExpiresAt, request.ExpiredAt, SpotlightUntil(request))
+                        {
+                            ClosesAt = request.ExpiresAt is { } lastDay
+                                ? NoteRequestExpiry.StartOfDay(lastDay, 1) : null
+                        })
                 .ToArray();
 
         return Ok(response);
@@ -310,10 +315,10 @@ public sealed class StudentNoteRequestsController(
         if (!allowed)
             return Conflict(new { message = "Bu durum geçişine izin verilmiyor. Listeyi yenileyin." });
 
-        var now = DateTimeOffset.UtcNow;
+        var today = NoteRequestExpiry.StartOfDay(DateTimeOffset.UtcNow);
         var affected = await accountPartitions.RequestsForStudent(GetUserId())
             .Where(x => x.Id == requestId && x.BuyerId == buyerId.Value &&
-                        x.LifecycleStatus == current && (x.ExpiresAt == null || x.ExpiresAt > now))
+                        x.LifecycleStatus == current && (x.ExpiresAt == null || x.ExpiresAt >= today))
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(x => x.LifecycleStatus, target!), cancellationToken);
 

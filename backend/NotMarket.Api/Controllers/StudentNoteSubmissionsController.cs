@@ -586,7 +586,7 @@ public sealed class StudentNoteSubmissionsController(
             });
         }
 
-        if (noteRequest.LifecycleStatus != NoteRequestLifecycle.Active || noteRequest.ExpiresAt <= DateTimeOffset.UtcNow)
+        if (noteRequest.LifecycleStatus != NoteRequestLifecycle.Active || noteRequest.ExpiresAt < NoteRequestExpiry.StartOfDay(DateTimeOffset.UtcNow))
         {
             return Conflict(new
             {
@@ -690,11 +690,11 @@ public sealed class StudentNoteSubmissionsController(
             submission.OriginalBlobPath = relativePath;
 
             // Re-check after external I/O, including when the expiry worker is asleep.
-            var deadlineCheck = DateTimeOffset.UtcNow;
+            var deadlineCheck = NoteRequestExpiry.StartOfDay(DateTimeOffset.UtcNow);
             var stillActive = await accountPartitions.RequestsForStudent(GetUserId()).AsNoTracking()
                 .AnyAsync(x => x.Id == noteRequest.Id &&
                                x.LifecycleStatus == NoteRequestLifecycle.Active &&
-                               (x.ExpiresAt == null || x.ExpiresAt > deadlineCheck), cancellationToken);
+                               (x.ExpiresAt == null || x.ExpiresAt >= deadlineCheck), cancellationToken);
             if (!stillActive)
             {
                 await TryDeleteDocumentAsync(relativePath);
