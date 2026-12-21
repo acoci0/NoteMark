@@ -35,9 +35,25 @@
     margin-inline: .32em;
   }
 
+  .note-request-form .note-request-panel__heading > .note-request-step {
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
+  }
+
+  .note-request-form .note-request-step > svg {
+    width: 24px;
+    height: 24px;
+  }
+
+  .note-request-form .note-request-panel__heading > div:last-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
   .student-requests-page .student-request-card__top {
     grid-template-columns: 40px minmax(0, 1fr);
-    gap: 12px;
+    gap: 10px;
     align-items: start;
   }
 
@@ -49,8 +65,9 @@
 
   .student-requests-page .student-request-card__title {
     display: grid;
-    justify-items: start;
-    gap: 4px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 4px 8px;
     min-width: 0;
     overflow-wrap: anywhere;
   }
@@ -63,24 +80,79 @@
   }
 
   .student-requests-page .student-request-card__title p {
+    grid-column: 1 / -1;
     margin: 0;
     font-size: 13px;
     line-height: 1.4;
   }
 
   .student-requests-page .student-request-card__title .notmark-request-state {
-    margin: 3px 0 0;
-    padding: 4px 10px;
+    grid-area: 1 / 2;
+    justify-self: end;
+    margin: 0;
+    padding: 4px 8px;
     font-size: 11px;
     line-height: 1.25;
   }
 
   .student-requests-page .student-request-card__price {
     grid-column: 2;
+    justify-self: start;
     min-width: 0;
     max-width: 100%;
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+
+  /* Submission status is a sibling of the title. Reserve a separate track. */
+  .note-submissions-page .student-request-card__top {
+    grid-template-columns: 40px minmax(0, 1fr) fit-content(36%);
+  }
+
+  .note-submissions-page .student-request-card__title {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .note-submissions-page .student-request-card__top > .nm-compact-status {
+    grid-area: 1 / 3;
+    justify-self: end;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
+    gap: 4px;
+    padding: 4px 7px !important;
+    font-size: 11px;
+  }
+
+  .student-earnings-page .student-earnings-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 8px;
+    row-gap: 0;
+  }
+
+  .student-earnings-heading > div:first-child {
+    display: contents;
+  }
+
+  .student-earnings-heading > div:first-child > :is(span, p) {
+    grid-column: 1 / -1;
+  }
+
+  .student-earnings-page .student-earnings-heading h1 {
+    grid-area: 2 / 1;
+    align-self: center;
+    font-size: clamp(22px, 7.2vw, 31px) !important;
+  }
+
+  .student-earnings-heading .student-earnings-heading__badge {
+    grid-area: 2 / 2;
+    align-self: center;
+    justify-self: end;
+    gap: 5px;
+    min-height: 34px;
+    padding: 0 clamp(7px, 2.4vw, 12px) !important;
+    white-space: nowrap;
   }
 
   .student-profile-page .student-profile-header > .student-profile-stats {
@@ -272,6 +344,21 @@
   }
 }
 
+@media (max-width: 374px) {
+  /* Give long submission titles the full line below the icon and status. */
+  .note-submissions-page .student-request-card__top {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+
+  .note-submissions-page .student-request-card__top > .nm-compact-status {
+    grid-column: 2;
+  }
+
+  .note-submissions-page .student-request-card__title {
+    grid-area: 2 / 1 / auto / -1;
+  }
+}
+
 @media (max-width: 359px) {
   .student-profile-page .student-verification-card {
     grid-template-columns: minmax(0, 1fr);
@@ -452,7 +539,14 @@
     display: none !important;
   }
 
+  .student-profile-header .student-profile-header__content {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+  }
+
   .student-profile-header .nm-profile-status-group {
+    order: -1;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -461,7 +555,7 @@
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
-    margin: 12px 0 4px;
+    margin: 0 0 20px;
     padding: 11px 12px;
     border: 1px solid rgba(148, 163, 184, 0.24);
     border-radius: 13px;
@@ -577,21 +671,51 @@
     border-radius: 12px !important;
   }
 
-  .student-profile-page
-  .student-verification-form
-  .university-autocomplete__control {
-    display: flex;
-    align-items: center;
-    padding-block: 0 !important;
+  /* The wrapper owns the single visible frame, including focus and disabled states. */
+  .student-profile-page .student-verification-form
+  :is(.university-autocomplete__control, input[type="date"], input[type="file"]) {
+    background: var(--student-surface);
   }
 
-  .student-profile-page
-  .student-verification-form
-  .university-autocomplete__editor {
-    box-sizing: border-box;
-    min-width: 0;
-    min-height: 0;
-    max-height: 48px;
+  .student-profile-page .student-verification-form .university-autocomplete__control {
+    padding: 0;
+  }
+
+  .student-profile-page .student-verification-form .university-autocomplete__control:focus-within {
+    outline: 2px solid var(--student-accent-strong);
+    outline-offset: 2px;
+  }
+
+  .student-profile-page .student-verification-form
+  .university-autocomplete__control > .university-autocomplete__editor {
+    position: relative;
+    min-height: 0 !important;
+    height: 100%;
+    padding: 14px 12px !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    opacity: 1 !important;
+    font-size: 16px;
+    line-height: 20px;
+  }
+
+  .student-profile-page .student-verification-form .university-autocomplete__editor:empty::before {
+    position: absolute;
+    inset-inline: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 14px;
+    line-height: 1.3;
+    white-space: normal;
+  }
+
+  .student-profile-page .student-verification-form .university-selected-indicator {
+    position: static;
+    transform: none;
+    flex: none;
+    margin-right: 10px;
   }
 }
 /* NOTMARK_FORM_DIMENSION_FIX_END */

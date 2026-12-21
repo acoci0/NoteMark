@@ -6,7 +6,8 @@ const requestBase = {
   topic: 'İntegral Teknikleri', contentType: 'NoteOnly', questionCount: null,
   additionalNotes: '', suggestedMinPrice: 90, suggestedMaxPrice: 140,
   lifecycleStatus: 'Active', priority: 'Normal', hasActiveSubmission: false,
-  createdAt: '2026-12-07T12:00:00Z', expiresAt: '2026-12-21T12:00:00Z',
+  createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+  expiresAt: new Date(Date.now() + 13 * 86_400_000).toISOString(),
   expiredAt: null, spotlightUntil: null,
 };
 const verification = [{

@@ -9,7 +9,9 @@ const request = (id = requestId) => ({
   id, universityName: 'Test Üniversitesi', departmentName: 'Matematik',
   courseName: id === requestId ? 'Analiz II' : 'Cebir', topic: 'İntegral', classLevel: 2,
   contentType: 'NoteOnly', suggestedMinPrice: 90, suggestedMaxPrice: 140,
-  lifecycleStatus: 'Active', priority: 'Normal', createdAt, expiresAt: '2026-12-21T12:00:00Z',
+  lifecycleStatus: 'Active', priority: 'Normal',
+  createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+  expiresAt: new Date(Date.now() + 13 * 86_400_000).toISOString(),
 });
 const progress = (id = requestId) => ({
   id, courseName: request(id).courseName, topic: 'İntegral', lifecycleStatus: 'Active',
