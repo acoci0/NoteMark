@@ -9,7 +9,8 @@ const board = [{
   courseName: 'Analiz II', classLevel: 2, topic: 'İntegral', contentType: 'NoteOnly',
   priority: 'Normal', hasActiveSubmission: false, lifecycleStatus: 'Active',
   questionCount: null, suggestedMinPrice: 90, suggestedMaxPrice: 140,
-  createdAt: '2026-12-07T12:00:00Z', expiresAt: '2026-12-21T12:00:00Z',
+  createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+  expiresAt: new Date(Date.now() + 13 * 86_400_000).toISOString(),
 }];
 const orders = [
   { id: firstOrderId, noteSubmissionId: '99999999-9999-4999-8999-999999999999',
