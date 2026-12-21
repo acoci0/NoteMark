@@ -405,6 +405,39 @@ export default function StudentProfilePage() {
     syncAcademicText(academicProgramEditorRef.current, academicProgramQuery);
   }, [academicProgramQuery]);
 
+  // Touch keyboards can blur the editor before the option receives its click.
+  // Keep the list available until the user actually leaves this composite field.
+  useEffect(() => {
+    if (!showForm) return;
+    const dismissOutside = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      const outside = (editor: HTMLDivElement | null) =>
+        !editor?.closest(".university-autocomplete")?.contains(target);
+      if (outside(universityEditorRef.current)) {
+        universityInputFocusedRef.current = false;
+        setUniversityDropdownOpen(false);
+        setHighlightedUniversityIndex(-1);
+      }
+      if (outside(academicUnitEditorRef.current)) {
+        academicUnitInputFocusedRef.current = false;
+        setAcademicUnitDropdownOpen(false);
+        setHighlightedAcademicUnitIndex(-1);
+      }
+      if (outside(academicProgramEditorRef.current)) {
+        academicProgramInputFocusedRef.current = false;
+        setAcademicProgramDropdownOpen(false);
+        setHighlightedAcademicProgramIndex(-1);
+      }
+    };
+    window.document.addEventListener("pointerdown", dismissOutside, true);
+    window.document.addEventListener("focusin", dismissOutside, true);
+    return () => {
+      window.document.removeEventListener("pointerdown", dismissOutside, true);
+      window.document.removeEventListener("focusin", dismissOutside, true);
+    };
+  }, [showForm]);
+
   /*
    * Üniversite araması.
    */
@@ -460,6 +493,7 @@ export default function StudentProfilePage() {
                 }
               );
 
+            if (controller.signal.aborted) return;
             setUniversityResults(data);
 
             setHighlightedUniversityIndex(
@@ -570,6 +604,7 @@ export default function StudentProfilePage() {
                 }
               );
 
+            if (controller.signal.aborted) return;
             setAcademicUnitResults(data);
 
             setHighlightedAcademicUnitIndex(
@@ -681,6 +716,7 @@ export default function StudentProfilePage() {
                 }
               );
 
+            if (controller.signal.aborted) return;
             setAcademicProgramResults(data);
 
             setHighlightedAcademicProgramIndex(
@@ -2169,7 +2205,7 @@ export default function StudentProfilePage() {
 
             <fieldset disabled={formLocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <div className="student-form-grid">
-              <label className="university-autocomplete">
+              <div className="university-autocomplete">
                 <span id="university-field-label">
                   Üniversite
                 </span>
@@ -2232,23 +2268,6 @@ export default function StudentProfilePage() {
                           true
                         );
                       }
-                    }}
-                    onBlur={() => {
-                      universityInputFocusedRef.current =
-                        false;
-
-                      window.setTimeout(
-                        () => {
-                          setUniversityDropdownOpen(
-                            false
-                          );
-
-                          setHighlightedUniversityIndex(
-                            -1
-                          );
-                        },
-                        150
-                      );
                     }}
                   />
 
@@ -2326,16 +2345,14 @@ export default function StudentProfilePage() {
                                 ? "university-autocomplete__option university-autocomplete__option--active"
                                 : "university-autocomplete__option"
                             }
-                            onMouseEnter={() =>
+                            onPointerMove={event => {
+                              if (event.pointerType !== "mouse") return;
                               setHighlightedUniversityIndex(
                                 index
-                              )
-                            }
-                            onPointerDown={(
-                              event
-                            ) => {
-                              event.preventDefault();
+                              );
                             }}
+                            tabIndex={-1}
+                            onMouseDown={event => event.preventDefault()}
                             onClick={() =>
                               selectUniversity(
                                 university
@@ -2352,9 +2369,9 @@ export default function StudentProfilePage() {
                 )}
 
                 <small className="registration-help">Lütfen kayıtlı olduğunuz üniversiteyi seçiniz.</small>
-              </label>
+              </div>
 
-              <label className="university-autocomplete">
+              <div className="university-autocomplete">
                 <span id="academic-unit-field-label">
                   Fakülte / Akademik birim
                 </span>
@@ -2429,23 +2446,6 @@ export default function StudentProfilePage() {
                           true
                         );
                       }
-                    }}
-                    onBlur={() => {
-                      academicUnitInputFocusedRef.current =
-                        false;
-
-                      window.setTimeout(
-                        () => {
-                          setAcademicUnitDropdownOpen(
-                            false
-                          );
-
-                          setHighlightedAcademicUnitIndex(
-                            -1
-                          );
-                        },
-                        150
-                      );
                     }}
                   />
 
@@ -2524,16 +2524,14 @@ export default function StudentProfilePage() {
                                 ? "university-autocomplete__option university-autocomplete__option--active"
                                 : "university-autocomplete__option"
                             }
-                            onMouseEnter={() =>
+                            onPointerMove={event => {
+                              if (event.pointerType !== "mouse") return;
                               setHighlightedAcademicUnitIndex(
                                 index
-                              )
-                            }
-                            onPointerDown={(
-                              event
-                            ) => {
-                              event.preventDefault();
+                              );
                             }}
+                            tabIndex={-1}
+                            onMouseDown={event => event.preventDefault()}
                             onClick={() =>
                               selectAcademicUnit(
                                 academicUnit
@@ -2552,9 +2550,9 @@ export default function StudentProfilePage() {
                 )}
 
                 <small className="registration-help">Lütfen bölümünüzün bulunduğu fakülteyi seçiniz.</small>
-              </label>
+              </div>
 
-              <label className="university-autocomplete">
+              <div className="university-autocomplete">
                 <span id="academic-program-field-label">
                   Bölüm / Program
                 </span>
@@ -2631,23 +2629,6 @@ export default function StudentProfilePage() {
                           true
                         );
                       }
-                    }}
-                    onBlur={() => {
-                      academicProgramInputFocusedRef.current =
-                        false;
-
-                      window.setTimeout(
-                        () => {
-                          setAcademicProgramDropdownOpen(
-                            false
-                          );
-
-                          setHighlightedAcademicProgramIndex(
-                            -1
-                          );
-                        },
-                        150
-                      );
                     }}
                   />
 
@@ -2726,16 +2707,14 @@ export default function StudentProfilePage() {
                                 ? "university-autocomplete__option university-autocomplete__option--active"
                                 : "university-autocomplete__option"
                             }
-                            onMouseEnter={() =>
+                            onPointerMove={event => {
+                              if (event.pointerType !== "mouse") return;
                               setHighlightedAcademicProgramIndex(
                                 index
-                              )
-                            }
-                            onPointerDown={(
-                              event
-                            ) => {
-                              event.preventDefault();
+                              );
                             }}
+                            tabIndex={-1}
+                            onMouseDown={event => event.preventDefault()}
                             onClick={() =>
                               selectAcademicProgram(
                                 academicProgram
@@ -2752,7 +2731,7 @@ export default function StudentProfilePage() {
                 )}
 
                 <small className="registration-help">Lütfen okuduğunuz bölümü seçiniz.</small>
-              </label>
+              </div>
 
               <label>
                 Belge tarihi

@@ -289,3 +289,39 @@ test('Student finance heading and submission badges', async ({page}) => {
     await expect(failed).toHaveCSS('color',theme === 'dark' ? 'rgb(255, 173, 177)' : 'rgb(153, 27, 40)');
   }
 });
+
+test('I13: retain all three academic choices when focus leaves before a tap', async ({page, isMobile}) => {
+  await setup(page);
+  await page.setViewportSize({width: 390, height: 844});
+  await page.getByRole('button',{name:'Yeni Kayıt Ekle'}).click();
+  const form = page.locator('form.student-verification-form');
+  const heading = form.locator('h3');
+  await expect(heading).toBeVisible();
+  await expect(page.locator('.student-profile-header h1 > span')).toHaveCSS(
+    'font-size', await heading.evaluate(el => getComputedStyle(el).fontSize)
+  );
+  const fields = form.getByRole('combobox');
+  for (let i = 0; i < 3; i++) {
+    const field = fields.nth(i);
+    await field.fill('QA');
+    const option = form.getByRole('option', {name:names[i], exact:true});
+    await expect(option).toBeVisible();
+    await field.blur();
+    // Simulate the mobile keyboard closing before dispatch of a touch click.
+    await page.waitForTimeout(250);
+    if (isMobile) await option.tap();
+    else await option.click();
+    await expect(field).toHaveText(names[i]);
+    await expect(form.getByRole('listbox')).toHaveCount(0);
+    await expect(form.locator('input[type=hidden]').nth(i)).toHaveValue(ids[i]);
+  }
+  const date = form.locator(dateInput);
+  await date.fill(await date.getAttribute('max'));
+  await expect(date).toHaveCSS('align-items','center');
+  await expect(date).toHaveCSS('padding-top','0px');
+  await expect(date).toHaveCSS('padding-bottom','0px');
+  const frame = await date.boundingBox();
+  const reference = await form.locator('.university-autocomplete__control').first().boundingBox();
+  for (const key of ['x','width','height']) expect(Math.abs(frame[key]-reference[key])).toBeLessThanOrEqual(1);
+  for (let i = 0; i < 3; i++) await expect(fields.nth(i)).toHaveText(names[i]);
+});

@@ -1419,7 +1419,7 @@ td {
   min-width: 0;
 }
 
-.student-verification-form label {
+.student-verification-form :is(label, .university-autocomplete) {
   display: grid;
   gap: 7px;
   font-weight: 650;
@@ -9412,7 +9412,7 @@ select:focus,
     var(--student-text);
 }
 
-.student-verification-form label {
+.student-verification-form :is(label, .university-autocomplete) {
   color:
     var(--student-muted);
 }
@@ -42301,7 +42301,7 @@ button:focus-visible {
     min-width: 0;
   }
 
-  .student-profile-page .student-verification-form label {
+  .student-profile-page .student-verification-form :is(label, .university-autocomplete) {
     width: 100%;
     min-width: 0;
     max-width: 100%;
