@@ -1,10 +1,8 @@
-const deadlineFormatter = new Intl.DateTimeFormat("tr-TR", {
-  dateStyle: "long",
-  timeStyle: "short",
+const deadlineFormatter = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Europe/Istanbul",
+  day: "2-digit", month: "2-digit", year: "numeric",
 });
 
-/** Display the persisted deadline; never recalculate or extend it. */
 export function formatRequestDeadline(expiresAt: string): string {
-  return `${deadlineFormatter.format(new Date(expiresAt))} TSİ`;
+  return deadlineFormatter.format(new Date(expiresAt));
 }

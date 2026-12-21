@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   BookOpen,
   CalendarDays,
+  CircleCheck,
   FileText,
   GraduationCap,
   ListChecks,
@@ -46,11 +47,6 @@ type ApiErrorResponse = {
 };
 
 type RequestAction = "pause" | "resume";
-
-const shortDeadline = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Europe/Istanbul", day: "2-digit", month: "2-digit", year: "numeric",
-  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-});
 
 export default function StudentNoteRequestsPage({
   view = "all",
@@ -633,31 +629,18 @@ export default function StudentNoteRequestsPage({
                     <p>
                       {request.topic}
                     </p>
-                    <span className={`notmark-request-state notmark-request-state--${view === "all" && request.lifecycleStatus === "Closed" && request.expiredAt ? "expired" : request.lifecycleStatus.toLowerCase()}`}>
-                      {request.lifecycleStatus === "Active" ? "Aktif"
-                        : request.lifecycleStatus === "Paused" ? "Beklemede" : request.expiredAt ? "Süresi doldu" : "Kapalı"}
-                    </span>
                   </div>
 
-                  {view === "paused" && <div className="student-request-card__price">
-                    <span>
-                      Önerilen fiyat
-                    </span>
-
-                    <strong>
-                      {request.suggestedMinPrice}
-                      {" – "}
-                      {request.suggestedMaxPrice}
-                      {" TL"}
-                    </strong>
-                  </div>}
+                  <span className={`nm-compact-status notmark-request-state notmark-request-state--${request.lifecycleStatus === "Closed" && request.expiredAt ? "expired" : request.lifecycleStatus.toLowerCase()}`}>
+                    {request.lifecycleStatus === "Active" ? <><CircleCheck aria-hidden="true" />Aktif</>
+                      : request.lifecycleStatus === "Paused" ? <><PauseCircle aria-hidden="true" />Beklemede</>
+                      : request.expiredAt ? "Süresi doldu" : "Kapalı"}
+                  </span>
                 </div>
 
                 <div className="student-request-card__academic">
                   <NoteRequestPriorityBadge priority={request.priority} />
-                  {request.expiresAt && <span>Son gün: <time dateTime={request.expiresAt}>{view === "all" && !requestedId
-                    ? shortDeadline.format(new Date(request.expiresAt)).replace(", ", " ").replace(":", ".")
-                    : formatRequestDeadline(request.expiresAt)}</time></span>}
+                  {request.expiresAt && <span>Son Gün: <time dateTime={request.expiresAt}>{formatRequestDeadline(request.expiresAt)}</time></span>}
                   <span>
                     <GraduationCap size={14} />
                     {request.universityName}

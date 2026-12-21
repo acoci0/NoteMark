@@ -58,17 +58,21 @@ type BoardSort = keyof typeof boardSorts;
 
 const courseOrder = new Intl.Collator("tr-TR", { sensitivity: "base", numeric: true });
 
+// Older API versions only provide an exact expiry instant.
+function closingTime(item: MarketplaceNoteRequest) {
+  const timestamp = item.closesAt ?? item.expiresAt;
+  return timestamp ? Date.parse(timestamp) : Number.POSITIVE_INFINITY;
+}
+
 function sortBoard(items: MarketplaceNoteRequest[], order: BoardSort) {
   if (order === "recommended") return items;
-  const deadline = (item: MarketplaceNoteRequest) =>
-    item.expiresAt ? Date.parse(item.expiresAt) : Number.MAX_SAFE_INTEGER;
   return [...items].sort((a, b) => {
     switch (order) {
       case "newest": return Date.parse(b.createdAt) - Date.parse(a.createdAt);
       case "oldest": return Date.parse(a.createdAt) - Date.parse(b.createdAt);
       case "highest": return b.suggestedMaxPrice - a.suggestedMaxPrice;
       case "lowest": return a.suggestedMinPrice - b.suggestedMinPrice;
-      case "deadline": return deadline(a) - deadline(b);
+      case "deadline": return closingTime(a) - closingTime(b);
       case "course": return courseOrder.compare(a.courseName, b.courseName);
     }
   });
@@ -402,8 +406,9 @@ export default function StudentMarketplacePage() {
   useEffect(() => {
     const now = Date.now();
     const next = requests.reduce((earliest, request) => {
-      const deadline = request.expiresAt ? Date.parse(request.expiresAt) : Number.NaN;
-      return deadline > now ? Math.min(earliest, deadline) : earliest;
+      const deadline = closingTime(request);
+      const spotlight = request.spotlightUntil ? Date.parse(request.spotlightUntil) : 0;
+      return Math.min(earliest, deadline > now ? deadline : Infinity, spotlight > now ? spotlight : Infinity);
     }, Number.POSITIVE_INFINITY);
     if (!Number.isFinite(next)) return;
     const timeout = window.setTimeout(() => setBoardTime(Date.now()), Math.min(next - now, 2_147_483_647));
@@ -413,7 +418,7 @@ export default function StudentMarketplacePage() {
   const activeRequests = requests.map((request) => confirmedRequests.has(request.id)
     ? { ...request, hasActiveSubmission: true } : request).filter((request) =>
     (priorityFilter === "All" || (request.priority ?? "Normal") === priorityFilter) &&
-    (!request.expiresAt || Date.parse(request.expiresAt) > currentTime));
+    closingTime(request) > currentTime);
 
   const normalizeBoardSearch = (value: string) =>
     value.normalize("NFC").toLocaleLowerCase("tr-TR");
@@ -743,7 +748,7 @@ export default function StudentMarketplacePage() {
           const current = latest.find((item) => item.id === request.id);
 
           if (!current ||
-              (current.expiresAt && Date.parse(current.expiresAt) <= Date.now())) {
+              closingTime(current) <= Date.now()) {
             setError("Bu talep artık gönderime açık değil.");
             return;
           }
@@ -980,7 +985,7 @@ export default function StudentMarketplacePage() {
                     {request.expiresAt && <span className="marketplace-listing__deadline">
                       <CalendarDays size={14} aria-hidden="true" />
                       <time dateTime={request.expiresAt}>
-                        Son gün: {formatRequestDeadline(request.expiresAt)}
+                        Son Gün: {formatRequestDeadline(request.expiresAt)}
                       </time>
                     </span>}
                   </div>

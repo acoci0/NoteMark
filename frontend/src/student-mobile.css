@@ -51,12 +51,6 @@
     overflow-wrap: anywhere;
   }
 
-  .student-requests-page .student-request-card__top {
-    grid-template-columns: 40px minmax(0, 1fr);
-    gap: 10px;
-    align-items: start;
-  }
-
   .student-requests-page .student-request-card__icon {
     width: 40px;
     height: 40px;
@@ -65,9 +59,7 @@
 
   .student-requests-page .student-request-card__title {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: start;
-    gap: 4px 8px;
+    gap: 4px;
     min-width: 0;
     overflow-wrap: anywhere;
   }
@@ -80,40 +72,23 @@
   }
 
   .student-requests-page .student-request-card__title p {
-    grid-column: 1 / -1;
     margin: 0;
     font-size: 13px;
     line-height: 1.4;
   }
 
-  .student-requests-page .student-request-card__title .notmark-request-state {
-    grid-area: 1 / 2;
-    justify-self: end;
-    margin: 0;
-    padding: 4px 8px;
-    font-size: 11px;
-    line-height: 1.25;
-  }
-
-  .student-requests-page .student-request-card__price {
-    grid-column: 2;
-    justify-self: start;
-    min-width: 0;
-    max-width: 100%;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
   /* Submission status is a sibling of the title. Reserve a separate track. */
-  .note-submissions-page .student-request-card__top {
+  :is(.student-requests-page, .note-submissions-page) .student-request-card__top {
     grid-template-columns: 40px minmax(0, 1fr) fit-content(36%);
+    align-items: start;
+    gap: 10px;
   }
 
-  .note-submissions-page .student-request-card__title {
+  :is(.student-requests-page, .note-submissions-page) .student-request-card__title {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .note-submissions-page .student-request-card__top > .nm-compact-status {
+  :is(.student-requests-page, .note-submissions-page) .student-request-card__top > .nm-compact-status {
     grid-area: 1 / 3;
     justify-self: end;
     white-space: normal;
@@ -346,15 +321,15 @@
 
 @media (max-width: 374px) {
   /* Give long submission titles the full line below the icon and status. */
-  .note-submissions-page .student-request-card__top {
+  :is(.student-requests-page, .note-submissions-page) .student-request-card__top {
     grid-template-columns: 40px minmax(0, 1fr);
   }
 
-  .note-submissions-page .student-request-card__top > .nm-compact-status {
+  :is(.student-requests-page, .note-submissions-page) .student-request-card__top > .nm-compact-status {
     grid-column: 2;
   }
 
-  .note-submissions-page .student-request-card__title {
+  :is(.student-requests-page, .note-submissions-page) .student-request-card__title {
     grid-area: 2 / 1 / auto / -1;
   }
 }
@@ -723,10 +698,10 @@
 }
 /* NOTMARK_FORM_DIMENSION_FIX_END */
 
-@media (min-width: 651px) {
-  .student-requests-page[data-view="all"] .student-request-card__top {
-    grid-template-columns: 48px minmax(0, 1fr);
-  }
+.student-requests-page .student-request-card__top > .notmark-request-state {
+  margin: 0;
+  justify-self: end;
+  letter-spacing: normal;
 }
 
 .student-requests-page[data-view="all"] .request-suggestion {
@@ -742,28 +717,28 @@
   display: inline-block;
 }
 
-.student-requests-page[data-view="all"] .notmark-request-state--active {
+.student-requests-page .notmark-request-state--active {
   --badge-light: #075531;
   --badge-dark: #98ffc3;
   --badge-border: #239655;
   --badge-fill: #dbf9e4;
   --badge-night: #103c27;
 }
-.student-requests-page[data-view="all"] .notmark-request-state--paused {
+.student-requests-page .notmark-request-state--paused {
   --badge-light: #8c3006;
-  --badge-dark: #ffb47e;
-  --badge-border: #e57630;
+  --badge-dark: #ffd19e;
+  --badge-border: #f08a35;
   --badge-fill: #ffeadb;
-  --badge-night: #50240f;
+  --badge-night: #632900;
 }
-.student-requests-page[data-view="all"] .notmark-request-state--closed {
+.student-requests-page .notmark-request-state--closed {
   --badge-light: #374151;
   --badge-dark: #e2e4e8;
   --badge-border: #89919c;
   --badge-fill: #edf0f3;
   --badge-night: #343941;
 }
-.student-requests-page[data-view="all"] .notmark-request-state--expired {
+.student-requests-page .notmark-request-state--expired {
   --badge-light: #991b28;
   --badge-dark: #ffadb1;
   --badge-border: #dc4b56;
@@ -771,12 +746,48 @@
   --badge-night: #511b24;
 }
 /* Override the legacy theme selector that also matches expired requests. */
-#root .student-app-shell .student-requests-page[data-view="all"] .notmark-request-state {
+#root .student-app-shell .student-requests-page .notmark-request-state {
   background: var(--badge-fill);
   border-color: var(--badge-border);
   color: var(--badge-light);
 }
-#root .student-app-shell[data-theme="dark"] .student-requests-page[data-view="all"] .notmark-request-state {
+#root .student-app-shell[data-theme="dark"] .student-requests-page .notmark-request-state {
   background: var(--badge-night);
   color: var(--badge-dark);
+}
+
+/* The desktop editor owns its border. On mobile the wrapper owns it. */
+@media (max-width: 760px) {
+  #root form.student-verification-form .university-autocomplete__control {
+    border: 1px solid var(--verification-frame) !important;
+    box-shadow: var(--verification-glow) !important;
+  }
+}
+@media (min-width: 761px) {
+  #root form.student-verification-form .university-autocomplete__editor {
+    border: 1px solid var(--verification-frame) !important;
+    box-shadow: var(--verification-glow) !important;
+  }
+}
+.student-app-shell[data-theme="dark"] form.student-verification-form {
+  --verification-frame: #e5edf7;
+  --verification-glow: 0 0 8px rgb(255 255 255 / 9%);
+}
+.student-app-shell[data-theme="light"] form.student-verification-form {
+  --verification-frame: #8795a8;
+  --verification-glow: 0 0 6px rgb(255 255 255 / 80%);
+}
+#root form.student-verification-form :is(input[type="date"], input[type="file"]) {
+  border: 1px solid var(--verification-frame) !important;
+  box-shadow: var(--verification-glow) !important;
+}
+#root form.student-verification-form
+:is(.university-autocomplete__control, input[type="date"], input[type="file"]):focus-within {
+  outline: 2px solid var(--student-accent-strong);
+  outline-offset: 2px;
+}
+@media (min-width: 651px) {
+  .student-requests-page .student-request-card__top {
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+  }
 }

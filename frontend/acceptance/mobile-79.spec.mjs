@@ -88,12 +88,9 @@ async function cardLayout(page, path, statusClass, count, mobile) {
     }
     if (statusClass === '.notmark-request-state') {
       await expect(top.locator(statusClass)).toHaveText('Beklemede');
-      const price = top.locator('.student-request-card__price');
-      await expect(price.locator('strong')).toHaveText('112.5 – 175 TL');
-      const box = await frame(price);
-      expect(Math.abs(box.left - topic.left)).toBeLessThanOrEqual(1);
-      expect(box.top).toBeGreaterThanOrEqual(topic.bottom);
-      expect(box.right).toBeLessThanOrEqual(bounds.right + 1);
+      await expect(top.locator('.student-request-card__price')).toHaveCount(0);
+      await expect(top.locator(statusClass)).toHaveCSS('border-radius', '9px');
+      await expect(top.locator(statusClass + ' svg')).toBeVisible();
     }
   }
   await fits(page);
@@ -148,6 +145,11 @@ for (const theme of ['light', 'dark']) {
         const form = page.locator('form.student-verification-form');
         const editors = form.locator('.university-autocomplete__editor');
         await expect(editors).toHaveCount(3);
+        const frameColor = theme === 'dark' ? 'rgb(229, 237, 247)' : 'rgb(135, 149, 168)';
+        const field = mobile ? form.locator('.university-autocomplete__control').first() : editors.first();
+        await expect(field).toHaveCSS('border-top-color', frameColor);
+        await expect(form.locator('input[type=date]')).toHaveCSS('border-top-color', frameColor);
+        await expect(form.locator('input[type=file]')).toHaveCSS('border-top-color', frameColor);
         if (mobile) {
           const date = await frame(form.locator('input[type=date]'));
           for (const control of await form.locator('.university-autocomplete__control').all()) {
@@ -237,11 +239,11 @@ for (const width of [320, 375, 390]) for (const theme of ['light', 'dark']) for 
     await expect(cards.locator('.student-request-card__price')).toHaveCount(0);
     const fills = theme === 'light'
       ? ['#dbf9e4', '#ffeadb', '#edf0f3', '#ffe4e6']
-      : ['#103c27', '#50240f', '#343941', '#511b24'];
+      : ['#103c27', '#632900', '#343941', '#511b24'];
     const ink = theme === 'light'
       ? ['#075531', '#8c3006', '#374151', '#991b28']
-      : ['#98ffc3', '#ffb47e', '#e2e4e8', '#ffadb1'];
-    const borders = ['#239655', '#e57630', '#89919c', '#dc4b56'];
+      : ['#98ffc3', '#ffd19e', '#e2e4e8', '#ffadb1'];
+    const borders = ['#239655', '#f08a35', '#89919c', '#dc4b56'];
     const rgb = hex => `rgb(${hex.slice(1).match(/../g).map(pair => parseInt(pair, 16)).join(', ')})`;
     for (const i of [0, 1, 2, 3]) {
       const badge = cards.nth(i).locator('.notmark-request-state');
@@ -254,7 +256,7 @@ for (const width of [320, 375, 390]) for (const theme of ['light', 'dark']) for 
     expect(bounds.right).toBeCloseTo(width,0);
     await fits(page);
     await expect(page.locator('.notmark-request-state')).toHaveText(['Aktif','Beklemede','Kapalı','Süresi doldu']);
-    await expect(cards.locator('time')).toHaveText(['02/01/2027 17.40']);
+    await expect(cards.locator('time')).toHaveText(['02/01/2027']);
     await expect(cards.locator('.request-suggestion')).toHaveText([90,90,100].map(n => `Talebin önerilen fiyatı: ${n}–${n+50} TL`));
     for (const i of [0, 1, 2, 3]) {
       await expect(cards.nth(i).locator('.request-preview-card .request-suggestion')).toHaveCount([2,1,0,0][i]);

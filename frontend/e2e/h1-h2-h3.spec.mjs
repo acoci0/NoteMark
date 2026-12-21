@@ -507,3 +507,15 @@ test('H3-04: Alıcı bildirimi mevcut talep bağlantısını korur',
       new RegExp(`/student/note-requests\\?talep=${personalId}$`)
     );
 });
+
+test('İlan son gün boyunca açık kalır ve İstanbul gece yarısında kaldırılır', async ({ page }) => {
+  await page.clock.install({ time: new Date('2027-01-02T20:59:00Z') });
+  await page.clock.pauseAt(new Date('2027-01-02T20:59:59Z'));
+  const state = await setup(page);
+  state.setRecords([{ ...state.target, expiresAt: '2027-01-02T14:40:00Z', closesAt: '2027-01-02T21:00:00Z' }]);
+  await page.goto('/student/marketplace');
+  await expect(targetCard(page)).toBeVisible();
+  await expect(targetCard(page).locator('time[datetime="2027-01-02T14:40:00Z"]')).toHaveText('Son Gün: 02/01/2027');
+  await page.clock.fastForward(1000);
+  await expect(targetCard(page)).toHaveCount(0);
+});

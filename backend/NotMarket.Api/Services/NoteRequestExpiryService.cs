@@ -6,10 +6,21 @@ namespace NotMarket.Api.Services;
 
 internal static class NoteRequestExpiry
 {
+    private static readonly TimeZoneInfo Istanbul = TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul");
+
+    // ExpiresAt identifies the last eligible calendar day. Keep the indexed column
+    // unmodified in SQL so existing requests and newly created ones behave alike.
+    public static DateTimeOffset StartOfDay(DateTimeOffset instant, int offsetDays = 0)
+    {
+        var midnight = TimeZoneInfo.ConvertTime(instant, Istanbul).Date.AddDays(offsetDays);
+        return TimeZoneInfo.ConvertTimeToUtc(midnight, Istanbul);
+    }
+
     public static Task<int> CloseDueAsync(AppDbContext db, DateTimeOffset now,
         CancellationToken ct, Guid? buyerId = null)
     {
-        var query = db.NoteRequests.Where(r => r.ExpiresAt <= now && r.ExpiredAt == null &&
+        var today = StartOfDay(now);
+        var query = db.NoteRequests.Where(r => r.ExpiresAt < today && r.ExpiredAt == null &&
             (r.LifecycleStatus == NoteRequestLifecycle.Active || r.LifecycleStatus == NoteRequestLifecycle.Paused));
         if (buyerId.HasValue)
             query = query.Where(r => r.BuyerId == buyerId.Value);

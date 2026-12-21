@@ -155,6 +155,7 @@ export type StudentNoteRequest = {
 
 export type MarketplaceNoteRequest =
   StudentNoteRequest & {
+    closesAt?: string | null;
     hasActiveSubmission: boolean;
   };
 
