@@ -245,6 +245,9 @@ test('I13: clear academic selections, reset dependent IDs and select again', asy
   for (const index of [2, 1, 0]) {
     const field = fields.nth(index);
     await field.focus();
+    await field.press('End');
+    await field.press('Backspace');
+    await expect(field).toHaveText(names[index].slice(0,-1));
     await field.press('ControlOrMeta+a');
     await field.press('Backspace');
     await expect(field).toBeEmpty();
@@ -256,4 +259,33 @@ test('I13: clear academic selections, reset dependent IDs and select again', asy
     await expect(field).toHaveText('');
   }
   expect(state.posts).toBe(0);
+});
+
+test('Student finance heading and submission badges', async ({page}) => {
+  await setup(page);
+  await page.route('**/api/student/earnings**', route => route.fulfill({ json: {
+    totalSales: 0, totalPurchases: 0, salesIncome: 0, purchaseExpense: 0,
+    netProfit: 0, pendingRevenue: 0, currency: 'TRY', timeline: [], recentSales: []
+  }}));
+  await page.goto('/student/earnings');
+  await expect(page.getByRole('heading', {name:'Finansal Panel'})).toBeVisible();
+  await expect(page.getByText('Genel Özet')).toHaveCount(0);
+  await page.route('**/api/student/note-submissions**', route => route.fulfill({ json:
+    ['Approved','PdfGenerationFailed'].map((status,i) => ({
+      id: ids[i], requestId: ids[2], status, title:'Analiz', courseName:'Analiz',
+      universityName:names[0], departmentName:names[2], pdfGenerationAttemptCount:1,
+      createdAt:'2026-12-15T12:00:00Z'
+    }))
+  }));
+  for (const theme of ['dark','light']) {
+    await page.evaluate(theme => localStorage.setItem('notmark_student_appearance_v1',
+      JSON.stringify({theme,accent:'blue',motion:'off'})),theme);
+    await page.goto('/student/note-submissions');
+    const approved = page.locator('.note-submission-status[data-status="Approved"]');
+    const failed = page.locator('.note-submission-status[data-status="PdfGenerationFailed"]');
+    await expect(approved).toHaveText('Onaylandı');
+    await expect(failed).toHaveText('PDF üretilemedi');
+    await expect(approved).toHaveCSS('color',theme === 'dark' ? 'rgb(152, 255, 195)' : 'rgb(7, 85, 49)');
+    await expect(failed).toHaveCSS('color',theme === 'dark' ? 'rgb(255, 173, 177)' : 'rgb(153, 27, 40)');
+  }
 });

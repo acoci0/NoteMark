@@ -393,49 +393,16 @@ export default function StudentProfilePage() {
     };
   }, []);
 
-  /*
-   * contentEditable alanların görünen
-   * metinlerini React state'leriyle
-   * senkronize eder.
-   */
-  useEffect(() => {
-    const editor =
-      universityEditorRef.current;
-
-    if (
-      editor &&
-      normalizeEditableText(editor.textContent ?? "") !== universityQuery
-    ) {
-      editor.textContent =
-        universityQuery;
-    }
+  useLayoutEffect(() => {
+    syncAcademicText(universityEditorRef.current, universityQuery);
   }, [universityQuery]);
 
-  useEffect(() => {
-    const editor =
-      academicUnitEditorRef.current;
-
-    if (
-      editor &&
-      normalizeEditableText(editor.textContent ?? "") !== academicUnitQuery
-    ) {
-      editor.textContent =
-        academicUnitQuery;
-    }
+  useLayoutEffect(() => {
+    syncAcademicText(academicUnitEditorRef.current, academicUnitQuery);
   }, [academicUnitQuery]);
 
-  useEffect(() => {
-    const editor =
-      academicProgramEditorRef.current;
-
-    if (
-      editor &&
-      normalizeEditableText(editor.textContent ?? "") !==
-        academicProgramQuery
-    ) {
-      editor.textContent =
-        academicProgramQuery;
-    }
+  useLayoutEffect(() => {
+    syncAcademicText(academicProgramEditorRef.current, academicProgramQuery);
   }, [academicProgramQuery]);
 
   /*
@@ -3297,6 +3264,15 @@ function getMinimumDocumentDateInputValue(): string {
   const minimum = new Date(`${getTodayInputValue()}T00:00:00Z`);
   minimum.setUTCDate(minimum.getUTCDate() - 30);
   return minimum.toISOString().slice(0, 10);
+}
+
+function syncAcademicText(editor: HTMLDivElement | null, value: string) {
+  if (!editor || normalizeEditableText(editor.textContent ?? "") === value) return;
+  editor.textContent = value;
+  // Replacing a suggestion resets the caret to the beginning in WebKit.
+  if (value && document.activeElement === editor && editor.firstChild) {
+    window.getSelection()?.collapse(editor.firstChild, value.length);
+  }
 }
 
 function readAcademicText(editor: HTMLDivElement) {
