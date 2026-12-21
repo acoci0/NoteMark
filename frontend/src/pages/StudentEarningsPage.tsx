@@ -714,10 +714,6 @@ export default function StudentEarningsPage() {
           </p>
         </div>
 
-        <div className="student-earnings-heading__badge">
-          <WalletCards size={18} />
-          Genel Özet
-        </div>
       </header>
 
       <section className="student-earnings-summary-grid">

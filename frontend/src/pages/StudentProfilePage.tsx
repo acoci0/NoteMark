@@ -393,49 +393,16 @@ export default function StudentProfilePage() {
     };
   }, []);
 
-  /*
-   * contentEditable alanların görünen
-   * metinlerini React state'leriyle
-   * senkronize eder.
-   */
-  useEffect(() => {
-    const editor =
-      universityEditorRef.current;
-
-    if (
-      editor &&
-      editor.textContent !== universityQuery
-    ) {
-      editor.textContent =
-        universityQuery;
-    }
+  useLayoutEffect(() => {
+    syncAcademicText(universityEditorRef.current, universityQuery);
   }, [universityQuery]);
 
-  useEffect(() => {
-    const editor =
-      academicUnitEditorRef.current;
-
-    if (
-      editor &&
-      editor.textContent !== academicUnitQuery
-    ) {
-      editor.textContent =
-        academicUnitQuery;
-    }
+  useLayoutEffect(() => {
+    syncAcademicText(academicUnitEditorRef.current, academicUnitQuery);
   }, [academicUnitQuery]);
 
-  useEffect(() => {
-    const editor =
-      academicProgramEditorRef.current;
-
-    if (
-      editor &&
-      editor.textContent !==
-        academicProgramQuery
-    ) {
-      editor.textContent =
-        academicProgramQuery;
-    }
+  useLayoutEffect(() => {
+    syncAcademicText(academicProgramEditorRef.current, academicProgramQuery);
   }, [academicProgramQuery]);
 
   /*
@@ -2035,9 +2002,9 @@ export default function StudentProfilePage() {
           </span>
 
           <h1>
-            Hoş geldin,{" "}
+            Hoş Geldin<br />
             <span>
-              {student?.displayName}
+              {student?.displayName?.trim().replace(/(^|[\s-])\p{L}/gu, initial => initial.toLocaleUpperCase("tr-TR"))}
             </span>
           </h1>
 
@@ -2160,12 +2127,6 @@ export default function StudentProfilePage() {
               Üniversite Doğrulamalarım
             </h2>
 
-            <p>
-              <span className="nm-university-guidance-desktop">Onaylanan her bölüm
-              NotMark içerisinde ayrı
-              akademik yetki sağlar.</span>
-<span className="nm-university-guidance-mobile">Her onaylı bölüm ayrı akademik yetki sağlar.</span>
-            </p>
           </div>
 
           <button
@@ -2178,7 +2139,7 @@ export default function StudentProfilePage() {
 
             {showForm
               ? "Formu kapat"
-              : "Yeni üniversite ekle"}
+              : "Yeni Kayıt Ekle"}
           </button>
         </div>
 
@@ -2203,7 +2164,7 @@ export default function StudentProfilePage() {
             autoComplete="off"
           >
             <h3>
-              Yeni öğrenci doğrulaması
+              Yeni Öğrencilik Kaydı
             </h3>
 
             <fieldset disabled={formLocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
@@ -2245,45 +2206,14 @@ export default function StudentProfilePage() {
                     }
                     spellCheck={false}
                     onInput={(event) => {
-                      const rawValue =
-                        event.currentTarget
-                          .textContent ?? "";
-
-                      const value =
-                        normalizeEditableText(
-                          rawValue
-                        );
-
-                      if (rawValue !== value) {
-                        event.currentTarget
-                          .textContent =
-                            value;
-                      }
-
-                      handleUniversityQueryChange(
-                        value
-                      );
+                      if (formLocked) return;
+                      handleUniversityQueryChange(readAcademicText(event.currentTarget));
                     }}
                     onPaste={(event) => {
                       event.preventDefault();
-
-                      const text =
-                        normalizeEditableText(
-                          event.clipboardData
-                            .getData("text/plain")
-                        );
-
-                      insertPlainTextAtCursor(
-                        text
-                      );
-
-                      const currentValue =
-                        event.currentTarget
-                          .textContent ?? "";
-
-                      handleUniversityQueryChange(
-                        currentValue
-                      );
+                      if (formLocked) return;
+                      insertPlainTextAtCursor(normalizeEditableText(event.clipboardData.getData("text/plain")));
+                      handleUniversityQueryChange(readAcademicText(event.currentTarget));
                     }}
                     onKeyDown={
                       handleUniversityKeyDown
@@ -2332,9 +2262,19 @@ export default function StudentProfilePage() {
                   />
 
                   {selectedUniversity && (
-                    <span className="university-selected-indicator">
-                      Seçildi
-                    </span>
+                    <button
+                      type="button"
+                      className="university-selected-indicator"
+                      aria-label="Üniversite seçimini temizle"
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={() => {
+                        universityEditorRef.current?.replaceChildren();
+                        handleUniversityQueryChange("");
+                        universityEditorRef.current?.focus({ preventScroll: true });
+                      }}
+                    >
+                      Seçildi <X size={13} aria-hidden="true" />
+                    </button>
                   )}
                 </div>
 
@@ -2411,11 +2351,7 @@ export default function StudentProfilePage() {
                   </div>
                 )}
 
-                <small>
-                  En az iki karakter yazın ve
-                  listeden bir Türkiye
-                  üniversitesi seçin.
-                </small>
+                <small className="registration-help">Lütfen kayıtlı olduğunuz üniversiteyi seçiniz.</small>
               </label>
 
               <label className="university-autocomplete">
@@ -2463,54 +2399,14 @@ export default function StudentProfilePage() {
                     }
                     spellCheck={false}
                     onInput={(event) => {
-                      if (!selectedUniversity) {
-                        return;
-                      }
-
-                      const rawValue =
-                        event.currentTarget
-                          .textContent ?? "";
-
-                      const value =
-                        normalizeEditableText(
-                          rawValue
-                        );
-
-                      if (rawValue !== value) {
-                        event.currentTarget
-                          .textContent =
-                            value;
-                      }
-
-                      handleAcademicUnitQueryChange(
-                        value
-                      );
+                      if (formLocked || !selectedUniversity) return;
+                      handleAcademicUnitQueryChange(readAcademicText(event.currentTarget));
                     }}
                     onPaste={(event) => {
-                      if (!selectedUniversity) {
-                        event.preventDefault();
-                        return;
-                      }
-
                       event.preventDefault();
-
-                      const text =
-                        normalizeEditableText(
-                          event.clipboardData
-                            .getData("text/plain")
-                        );
-
-                      insertPlainTextAtCursor(
-                        text
-                      );
-
-                      const currentValue =
-                        event.currentTarget
-                          .textContent ?? "";
-
-                      handleAcademicUnitQueryChange(
-                        currentValue
-                      );
+                      if (formLocked || !selectedUniversity) return;
+                      insertPlainTextAtCursor(normalizeEditableText(event.clipboardData.getData("text/plain")));
+                      handleAcademicUnitQueryChange(readAcademicText(event.currentTarget));
                     }}
                     onKeyDown={
                       handleAcademicUnitKeyDown
@@ -2563,9 +2459,19 @@ export default function StudentProfilePage() {
                   />
 
                   {selectedAcademicUnit && (
-                    <span className="university-selected-indicator">
-                      Seçildi
-                    </span>
+                    <button
+                      type="button"
+                      className="university-selected-indicator"
+                      aria-label="Fakülte seçimini temizle"
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={() => {
+                        academicUnitEditorRef.current?.replaceChildren();
+                        handleAcademicUnitQueryChange("");
+                        academicUnitEditorRef.current?.focus({ preventScroll: true });
+                      }}
+                    >
+                      Seçildi <X size={13} aria-hidden="true" />
+                    </button>
                   )}
                 </div>
 
@@ -2645,10 +2551,7 @@ export default function StudentProfilePage() {
                   </div>
                 )}
 
-                <small>
-                  Üniversiteyi seçtikten sonra
-                  en az iki karakter yazın.
-                </small>
+                <small className="registration-help">Lütfen bölümünüzün bulunduğu fakülteyi seçiniz.</small>
               </label>
 
               <label className="university-autocomplete">
@@ -2696,58 +2599,14 @@ export default function StudentProfilePage() {
                     }
                     spellCheck={false}
                     onInput={(event) => {
-                      if (
-                        !selectedAcademicUnit
-                      ) {
-                        return;
-                      }
-
-                      const rawValue =
-                        event.currentTarget
-                          .textContent ?? "";
-
-                      const value =
-                        normalizeEditableText(
-                          rawValue
-                        );
-
-                      if (rawValue !== value) {
-                        event.currentTarget
-                          .textContent =
-                            value;
-                      }
-
-                      handleAcademicProgramQueryChange(
-                        value
-                      );
+                      if (formLocked || !selectedAcademicUnit) return;
+                      handleAcademicProgramQueryChange(readAcademicText(event.currentTarget));
                     }}
                     onPaste={(event) => {
-                      if (
-                        !selectedAcademicUnit
-                      ) {
-                        event.preventDefault();
-                        return;
-                      }
-
                       event.preventDefault();
-
-                      const text =
-                        normalizeEditableText(
-                          event.clipboardData
-                            .getData("text/plain")
-                        );
-
-                      insertPlainTextAtCursor(
-                        text
-                      );
-
-                      const currentValue =
-                        event.currentTarget
-                          .textContent ?? "";
-
-                      handleAcademicProgramQueryChange(
-                        currentValue
-                      );
+                      if (formLocked || !selectedAcademicUnit) return;
+                      insertPlainTextAtCursor(normalizeEditableText(event.clipboardData.getData("text/plain")));
+                      handleAcademicProgramQueryChange(readAcademicText(event.currentTarget));
                     }}
                     onKeyDown={
                       handleAcademicProgramKeyDown
@@ -2802,9 +2661,19 @@ export default function StudentProfilePage() {
                   />
 
                   {selectedAcademicProgram && (
-                    <span className="university-selected-indicator">
-                      Seçildi
-                    </span>
+                    <button
+                      type="button"
+                      className="university-selected-indicator"
+                      aria-label="Bölüm seçimini temizle"
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={() => {
+                        academicProgramEditorRef.current?.replaceChildren();
+                        handleAcademicProgramQueryChange("");
+                        academicProgramEditorRef.current?.focus({ preventScroll: true });
+                      }}
+                    >
+                      Seçildi <X size={13} aria-hidden="true" />
+                    </button>
                   )}
                 </div>
 
@@ -2882,11 +2751,7 @@ export default function StudentProfilePage() {
                   </div>
                 )}
 
-                <small>
-                  Akademik birimi seçtikten
-                  sonra en az iki karakter
-                  yazın.
-                </small>
+                <small className="registration-help">Lütfen okuduğunuz bölümü seçiniz.</small>
               </label>
 
               <label>
@@ -2911,7 +2776,7 @@ export default function StudentProfilePage() {
                   }}
                   required
                 />
-                <small id="i13-date-help">Belgenin üzerinde yazan düzenlenme / veriliş tarihini seçin. Bugün ve önceki 30 gün (İstanbul saati) kabul edilir.</small>
+                <small className="registration-help" id="i13-date-help">Lütfen belgenizin sağ üst köşesinde yer alan tarihi giriniz. (Son 30 gün içinde düzenlenen belgeler kabul edilmektedir.)</small>
                 {fieldError?.field === "date" && <small id="i13-date-error" role="alert" className="nm-feedback nm-feedback--error">{fieldError.text}</small>}
               </label>
             </div>
@@ -2931,7 +2796,7 @@ export default function StudentProfilePage() {
                 }}
                 required
               />
-              <small id="i13-file-help">Geçerli, şifresiz PDF seçin. En fazla 10 MB. Dosya seçimi gönderimi başlatmaz.</small>
+              <small className="registration-help" id="i13-file-help">Lütfen e-Devlet üzerinden aldığınız güncel öğrenci belgenizi PDF formatında yükleyiniz. (Aksi durumda başvurunuz geçersiz sayılacaktır.)</small>
               {fieldError?.field === "file" && <small id="i13-file-error" role="alert" className="nm-feedback nm-feedback--error">{fieldError.text}</small>}
             </label>
             </fieldset>
@@ -3228,7 +3093,6 @@ function VerificationCard({
             onClick={dismiss}
           >
             {description}
-            <X size={16} aria-hidden="true" />
           </button>,
           document.body
         )}
@@ -3400,6 +3264,27 @@ function getMinimumDocumentDateInputValue(): string {
   const minimum = new Date(`${getTodayInputValue()}T00:00:00Z`);
   minimum.setUTCDate(minimum.getUTCDate() - 30);
   return minimum.toISOString().slice(0, 10);
+}
+
+function syncAcademicText(editor: HTMLDivElement | null, value: string) {
+  if (!editor || normalizeEditableText(editor.textContent ?? "") === value) return;
+  editor.textContent = value;
+  // Replacing a suggestion resets the caret to the beginning in WebKit.
+  if (value && document.activeElement === editor && editor.firstChild) {
+    window.getSelection()?.collapse(editor.firstChild, value.length);
+  }
+}
+
+function readAcademicText(editor: HTMLDivElement) {
+  const raw = editor.textContent ?? "";
+  const text = normalizeEditableText(raw).replace(/[\u200B\uFEFF]/g, "");
+  // WebKit can leave a <br> or a non-breaking space after the final deletion.
+  if (!text.trim()) {
+    editor.replaceChildren();
+    return "";
+  }
+  // Avoid replacing text nodes while typing: doing so resets the caret.
+  return text;
 }
 
 /*

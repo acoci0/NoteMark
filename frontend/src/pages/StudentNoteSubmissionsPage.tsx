@@ -233,6 +233,7 @@ export default function StudentNoteSubmissionsPage() {
                     </div>
 
                     <span
+                      data-status={submission.status}
                       className={`note-submission-status nm-compact-status ${status.className}`}
                     >
                       <StatusIcon size={14} />
