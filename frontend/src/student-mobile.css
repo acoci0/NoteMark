@@ -695,7 +695,18 @@
   color: var(--badge-dark);
 }
 
-/* The desktop editor owns its border. On mobile the wrapper owns it. */
+/* Keep the frame fully opaque. Only disabled text is muted. */
+#root form.student-verification-form :is(
+  .university-autocomplete__control,
+  .university-autocomplete__editor,
+  input[type="date"],
+  input[type="file"]
+) {
+  opacity: 1 !important;
+}
+#root form.student-verification-form .university-autocomplete__editor[aria-disabled="true"] {
+  color: var(--student-muted) !important;
+}
 @media (max-width: 760px) {
   #root form.student-verification-form .university-autocomplete__control {
     border: 1px solid var(--verification-frame) !important;
@@ -754,12 +765,12 @@
 }
 #root .student-verification-form .registration-help {
   display: block;
-  font-size: .75rem;
+  font-size: .75rem !important;
   font-weight: 400;
   line-height: 1.5;
   color: var(--student-muted);
   letter-spacing: normal;
-  opacity: 1;
+  opacity: 1 !important;
 }
 #root .student-verification-form button.university-selected-indicator {
   pointer-events: auto;

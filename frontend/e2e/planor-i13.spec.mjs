@@ -300,6 +300,18 @@ test('I13: retain all three academic choices when focus leaves before a tap', as
   await expect(page.locator('.student-profile-header h1 > span')).toHaveCSS(
     'font-size', await heading.evaluate(el => getComputedStyle(el).fontSize)
   );
+  const checkFrames = async () => {
+    const styles = await form.locator('.university-autocomplete__control, input[type=date], input[type=file]')
+      .evaluateAll(nodes => nodes.map(el => {
+        const css = getComputedStyle(el);
+        return [css.borderTop, css.boxShadow, css.opacity];
+      }));
+    expect(styles).toHaveLength(5);
+    expect(styles[0][1]).not.toBe('none');
+    expect(styles[0][2]).toBe('1');
+    for (const style of styles) expect(style).toEqual(styles[0]);
+  };
+  await checkFrames();
   const fields = form.getByRole('combobox');
   for (let i = 0; i < 3; i++) {
     const field = fields.nth(i);
@@ -316,6 +328,7 @@ test('I13: retain all three academic choices when focus leaves before a tap', as
     await expect(form.locator('input[type=hidden]').nth(i)).toHaveValue(ids[i]);
   }
   const date = form.locator(dateInput);
+  await checkFrames();
   await date.fill(await date.getAttribute('max'));
   await expect(date).toHaveCSS('align-items','center');
   await expect(date).toHaveCSS('padding-top','0px');

@@ -42389,13 +42389,6 @@ button:focus-visible {
       0 0 0 2px rgba(var(--student-accent-rgb), .10);
   }
 
-  .student-profile-page .student-verification-form
-  .university-autocomplete__control:has(
-    [aria-disabled="true"]
-  ) {
-    opacity: .65;
-  }
-
   .student-app-shell[data-motion="off"]
   .student-verification-form * {
     transition: none;
