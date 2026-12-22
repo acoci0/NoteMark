@@ -234,6 +234,10 @@ test('A1: geciken talepte tekrar Enter/çift tıklama ikinci istek oluşturmaz',
   await expect(page.getByRole('button', { name: 'Yeni talep aç' })).toBeVisible();
   await page.getByRole('link', { name: 'Talebi görüntüle' }).click();
   await expect(page.getByRole('heading', { name: 'Talep Detayı' })).toBeVisible();
+  const description = page.locator('.student-requests-header p');
+  await expect(description).toHaveText('Yeni talep kartınız oluşturuldu.');
+  await page.reload();
+  await expect(description).toHaveText('Talebinizin detaylarını inceleyin.');
 
 });
 
@@ -311,12 +315,14 @@ test('C1/G2: süre metinleri 14 gün, 7 gün ve 3 gün; 49. saatte spotlight sü
     createdAt: '2026-12-07T00:00:00Z',
     expiresAt: '2026-12-10T00:00:00Z',
     spotlightUntil: '2026-12-10T00:00:00Z',
+    closesAt: '2026-12-10T21:00:00Z',
   }]) });
   await page.clock.install({ time: new Date('2026-12-09T01:00:00Z') });
   await page.goto('/student/marketplace');
   await expect(page.locator('.marketplace-card--spotlight')).toHaveCount(1);
-  await page.clock.setFixedTime(new Date('2026-12-10T00:01:00Z'));
-  await page.reload();
+  await page.clock.fastForward(44 * 60 * 60 * 1000 - 15000);
+  await expect(page.locator('.marketplace-card--spotlight')).toHaveCount(1);
+  await page.clock.fastForward(16000);
   await expect(page.locator('.marketplace-card')).toHaveCount(0);
   await page.goto('/student/note-requests/new');
   await expect(page.getByText('14 gün', { exact: false }).first()).toBeVisible();
@@ -638,11 +644,14 @@ test('PDF RECOVERY: çakışan eski ve yeni anahtar korunur', async ({ page }) =
 
 test('7.13: migrate green and fit the priority panel at mobile widths', async ({page}) => {
   await setup(page);
+  await page.addInitScript(() => {
+    const theme = new URLSearchParams(location.search).get('theme');
+    localStorage.setItem('notmark_student_appearance_v1',
+      JSON.stringify({theme, accent: 'green', motion: 'off'}));
+  });
   for (const theme of ['light', 'dark']) {
-    await page.goto('/student/note-requests/new');
-    await page.evaluate(theme => localStorage.setItem('notmark_student_appearance_v1',
-      JSON.stringify({theme, accent: 'green', motion: 'off'})), theme);
-    await page.goto('/student/note-requests/new');
+    await page.goto('/student/note-requests/new?theme=' + theme);
+    await expect(page.locator('.student-app-shell')).toHaveAttribute('data-theme',theme);
     await expect(page.locator('.student-app-shell')).toHaveAttribute('data-accent','pink');
     const panel = page.locator('.request-priority-choices');
     await expect(panel.getByRole('radiogroup', {name:'Talep Önceliği'})).toBeVisible();
@@ -714,3 +723,107 @@ for (const theme of ['light', 'dark']) {
     }
   });
 }
+
+for (const [theme, accent] of [['light','blue'], ['dark','yellow'], ['dark','purple'], ['light','pink']]) {
+  test('7.15: form, bildirim merkezi ve kartlar ' + accent, async ({page}) => {
+    await setup(page);
+    await page.addInitScript(value => localStorage.setItem('notmark_student_appearance_v1',
+      JSON.stringify(value)), {theme,accent,motion:'off'});
+    await page.route('**/api/student/earnings*', route => body(route, {
+      totalSales:0, totalPurchases:0, salesIncome:0, purchaseExpense:0,
+      netProfit:0, pendingRevenue:0, currency:'TRY', timeline:[], recentSales:[],
+    }));
+    await page.setViewportSize({width:390,height:844});
+    await page.goto('/student/note-requests/new');
+    const description = page.locator('.note-request-header p');
+    await expect(description).toHaveText('İhtiyacınız olan dersin notuna talep açarak erişin.');
+    const size = await description.evaluate(el => getComputedStyle(el).fontSize);
+    const frame = el => [getComputedStyle(el).borderColor,getComputedStyle(el).boxShadow];
+    const requestFrame = await page.locator('.note-request-panel').first().evaluate(frame);
+    await expect(page.locator('.request-priority-choice small:last-child')).toHaveText([
+      'Standart Görünürlük','Listenin Üstleri','Özel Listelenme']);
+    await expect(page.locator('.request-priority-choice .request-priority-badge--normal')).not.toHaveCSS('box-shadow','none');
+    await expect(page.locator('.request-price-summary__details + strong')).toContainText('140');
+    await expect(page.locator('.request-panel-description')).toHaveCount(4);
+    for (const width of [320,375,390,414,430]) {
+      await page.setViewportSize({width,height:844});
+      const metrics = await page.locator('.request-panel-description').evaluateAll(nodes => nodes.map(el => [
+        getComputedStyle(el).fontSize, Math.round(el.getBoundingClientRect().left -
+        el.previousElementSibling.querySelector('.note-request-step').getBoundingClientRect().left)
+      ]));
+      for (const item of metrics) expect(item).toEqual([metrics[0][0],0]);
+      await page.locator('.student-notification-trigger').click();
+      const popup = page.locator('.student-notification-popover');
+      await expect(popup).toBeVisible();
+      await expect.poll(() => popup.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        return Math.abs(rect.left - (innerWidth - rect.right));
+      })).toBeLessThanOrEqual(1);
+      await page.locator('.student-notification-trigger').click();
+      await expect(popup).toBeHidden();
+    }
+    await page.setViewportSize({width:390,height:844});
+    await page.goto('/student/earnings');
+    await expect(page.getByText('Alışta harcanan gider')).toBeVisible();
+    await expect(page.locator('.student-earnings-heading p')).toHaveCSS('font-size',size);
+    expect(await page.locator('.student-earning-card').first().evaluate(frame)).toEqual(requestFrame);
+    await page.goto('/student/note-requests?talep=' + created.id);
+    await expect(page.locator('.student-request-card')).toHaveCount(1);
+    await expect(page.locator('.student-request-count')).toHaveCount(0);
+    await expect(page.getByText('Tüm taleplerime dön')).toHaveCount(0);
+    await expect(page.locator('.student-requests-header p')).toHaveText('Talebinizin detaylarını inceleyin.');
+    await expect(page.locator('.student-requests-header p')).toHaveCSS('font-size',size);
+  });
+}
+
+test('7.15: yönetici çerçevesi turuncu kalır', async ({page}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('notmarket_admin_token','local-qa-only');
+    localStorage.setItem('notmarket_admin_profile', JSON.stringify({
+      id:'33333333-3333-4333-8333-333333333333',email:'admin@example.invalid',displayName:'QA Admin',role:'Admin'}));
+    localStorage.setItem('notmark_student_appearance_v1',JSON.stringify({theme:'light',accent:'blue'}));
+  });
+  await page.route(url => url.pathname.startsWith('/api/'), route => body(route,
+    new URL(route.request().url()).pathname.endsWith('/admin/notifications')
+      ? { totalActionItems:0, items:[] } : []));
+  await page.goto('/settings');
+  await expect(page.locator('.admin-settings-panel').first()).toHaveCSS('border-top-color', /255, 107, 11/);
+});
+
+test('7.15: öncelikli kart ve vurgu panoya birlikte girip çıkar', async ({ page }) => {
+  let active = true;
+  await setup(page, {board: route => body(route, active
+    ? [{...requestBase, priority:'Priority', spotlightUntil:null}]
+    : [])});
+  await page.goto('/student/marketplace');
+  const card = page.locator('.marketplace-card');
+  await expect(card).toHaveClass(/marketplace-card--spotlight/);
+  for (const visible of [false, true, false]) {
+    active = visible;
+    const refreshed = page.waitForResponse(r => r.url().includes('/note-requests/marketplace'));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await refreshed;
+    await expect(card).toHaveCount(visible ? 1 : 0);
+    if (visible) await expect(card).toHaveClass(/marketplace-card--spotlight/);
+  }
+});
+
+
+test('7.15: talep detayında süre sonu hem kayıttan hem ilerleme bilgisinden okunur', async ({page}) => {
+  await setup(page);
+  const expiredAt = '2026-12-01T21:00:00Z';
+  await page.route(url => url.pathname.endsWith('/student/note-requests/' + created.id),
+    route => body(route, {...created, lifecycleStatus: 'Closed', expiredAt}));
+  const url = '/student/note-requests?talep=' + created.id;
+  await page.goto(url);
+  const description = page.locator('.student-requests-header p');
+  await expect(description).toHaveText('Talebinizin yayın süresi sona erdi.');
+  await page.route(url => url.pathname.endsWith('/student/note-requests/' + created.id),
+    route => body(route, created));
+  await page.reload();
+  await expect(description).toHaveText('Talebinizin detaylarını inceleyin.');
+  await page.route(url => url.pathname.endsWith('/student/note-requests/progress'),
+    route => body(route, [{ id: created.id, courseName: created.courseName, topic: created.topic, lifecycleStatus: 'Closed', expiredAt, uploadedAt: null, readyAt: null, stage: 'Waiting' }]));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(description).toHaveText('Talebinizin yayın süresi sona erdi.');
+});

@@ -48,8 +48,8 @@
   outline: 2px solid var(--student-accent);
   outline-offset: 2px;
 }
-.request-priority-choices { min-inline-size: 0; container-type: inline-size; }
-.note-request-form .request-summary-heading {
+.request-priority-choices { min-inline-size: 0; }
+.note-request-form .note-request-panel__heading {
   align-items: center;
   margin-bottom: .65rem;
 }
@@ -59,9 +59,9 @@
   font-weight: 750;
   overflow-wrap: anywhere;
 }
-.note-request-panel.request-priority-choices > p {
+#root .note-request-form .request-panel-description {
   font-family: Arial, sans-serif;
-  font-size: min(.84rem, 3.8cqi);
+  font-size: clamp(.625rem, 3vw, .84rem);
   font-weight: 400;
   letter-spacing: -.02em;
   line-height: 1.5;
@@ -108,3 +108,13 @@
 }
 .note-request-price-card.request-price-summary strong { color: var(--student-text) !important; }
 .request-price-summary .request-price-summary__details { color: var(--student-text); }
+
+.request-priority-choice .request-priority-badge--normal {
+  box-shadow: 0 0 9px rgb(255 255 255 / 25%), inset 0 0 0 1px rgb(255 255 255 / 32%);
+}
+.request-priority-choice .request-priority-badge--urgent { box-shadow: 0 0 9px rgb(255 85 95 / 24%); }
+.request-priority-choice .request-priority-badge--priority { box-shadow: 0 0 9px rgb(179 109 255 / 25%); }
+.student-app-shell[data-motion="off"] .marketplace-card--spotlight::after {
+  animation: none;
+  background: var(--student-accent);
+}

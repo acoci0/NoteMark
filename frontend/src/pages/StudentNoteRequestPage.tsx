@@ -475,10 +475,7 @@ export default function StudentNoteRequestPage() {
           </h1>
 
           <p>
-            İhtiyacınız olan ders,
-            konuyu veya ders tarihini ve istediğiniz içerik türünü
-            belirleyerek talebinizi
-            yayınlayın.
+            İhtiyacınız olan dersin notuna talep açarak erişin.
           </p>
         </div>
 
@@ -526,7 +523,13 @@ export default function StudentNoteRequestPage() {
               </time></p>
             )}
             <div className="note-request-success__actions">
-              <Link className="primary-button nm-action nm-action--accent" to={`/student/note-requests?talep=${encodeURIComponent(createdRequest.id)}`}>Talebi görüntüle</Link>
+              <Link
+                className="primary-button nm-action nm-action--accent"
+                to={`/student/note-requests?talep=${encodeURIComponent(createdRequest.id)}`}
+                state={{ createdRequestId: createdRequest.id }}
+              >
+                Talebi görüntüle
+              </Link>
               <button type="button" className="secondary-button nm-action nm-action--green nm-new-request-action" onClick={startNewRequest}>Yeni talep aç</button>
             </div>
           </div>
@@ -550,15 +553,9 @@ export default function StudentNoteRequestPage() {
               <h2>
                 Akademik bilgiler
               </h2>
-
-              <p>
-                Talep yalnızca
-                doğrulanmış üniversite
-                ve bölümünüz için
-                oluşturulabilir.
-              </p>
             </div>
           </div>
+          <p className="request-panel-description">Talep yalnızca doğrulanmış üniversite ve bölümünüz için oluşturulabilir.</p>
 
           {approvedVerifications.length ===
           0 ? (
@@ -809,15 +806,9 @@ export default function StudentNoteRequestPage() {
               <h2>
                 İstediğiniz içerik
               </h2>
-
-              <p>
-                Bu konu için hangi
-                türde materyale
-                ihtiyacınız olduğunu
-                seçin.
-              </p>
             </div>
           </div>
+          <p className="request-panel-description">Bu konu için hangi türde materyale ihtiyacınız olduğunu seçin.</p>
 
           <div className="note-content-options">
             {CONTENT_OPTIONS.map(
@@ -977,7 +968,7 @@ export default function StudentNoteRequestPage() {
 
         <section className="note-request-panel request-priority-choices">
           <RequestPanelHeading kind="priority" />
-          <p>Öncelik görünürlüğü artırır, teslim garantisi vermez.</p>
+          <p className="request-panel-description">Öncelik görünürlüğü artırır, teslim garantisi vermez.</p>
           <div className="request-priority-choices__grid" role="radiogroup" aria-labelledby="priority-title">
             {REQUEST_PRIORITY_OPTIONS.map((option) => (
               <label key={option.value} className="request-priority-choice">
@@ -994,20 +985,20 @@ export default function StudentNoteRequestPage() {
         <aside className="note-request-price-card request-price-summary">
           <div aria-live="polite">
             <RequestPanelHeading kind="price" />
+            <p className="request-panel-description">Bu bir tahmindir. Talep oluşturmak ücretli değildir. Yayın süresi sunucunun belirlediği kapanışta sona erer.</p>
+            {priceRange && <p className="request-price-summary__details">
+              {CONTENT_OPTIONS.find((option) => option.value === contentType)?.title}
+              {quotedQuestionCount ? ` · ${quotedQuestionCount} soru` : ""} · {priceRange.durationDays} gün
+              {priceRange.multiplier > 1 ? ` · %${Math.round((priceRange.multiplier - 1) * 100)} öncelik farkı` : ""}
+            </p>}
             <strong className={quoteFailed ? "nm-feedback nm-feedback--error request-price-error" : undefined}>
               {quoteFailed && <AlertTriangle size={18} aria-hidden="true" />}
               {priceRange
               ? <>{priceNumber.format(priceRange.min)}<span className="quote-separator">–</span>{priceNumber.format(priceRange.max)} TL</>
               : quoteFailed ? "Hesaplanamadı" : "Hesaplanıyor…"}</strong>
           </div>
-          {priceRange && <p className="request-price-summary__details">
-            {CONTENT_OPTIONS.find((option) => option.value === contentType)?.title}
-            {quotedQuestionCount ? ` · ${quotedQuestionCount} soru` : ""} · {priceRange.durationDays} gün
-            {priceRange.multiplier > 1 ? ` · %${Math.round((priceRange.multiplier - 1) * 100)} öncelik farkı` : ""}
-          </p>}
           {quoteFailed && <button type="button" className="secondary-button nm-action nm-action--accent request-price-retry"
             onClick={() => setQuoteRetry((previous) => previous + 1)}>Fiyatı tekrar hesapla</button>}
-          <p>Bu bir tahmindir. Talep oluşturmak ücretli değildir. Yayın süresi sunucunun belirlediği kapanışta sona erer.</p>
 
           <button
             className="primary-button note-request-submit nm-action nm-action--accent"

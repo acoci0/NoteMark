@@ -194,23 +194,17 @@ for (const theme of ['light', 'dark']) {
           name: 'Talep Detayı'
         })).toBeVisible();
 
-        const back = page.getByRole('link', {
-          name: 'Tüm taleplerime dön'
-        });
-
-        await checkAction(page, back);
-
-        await expect(back).toHaveAttribute(
-          'href',
-          '/student/note-requests'
-        );
+        await expect(page.getByText('Tüm taleplerime dön')).toHaveCount(0);
+        await expect(page.locator('.student-request-count')).toHaveCount(0);
+        await expect(page.locator('.student-requests-header p')).toHaveText('Yeni talep kartınız oluşturuldu.');
 
         await testInfo.attach('UI-04', {
           body: await page.screenshot({ path: testInfo.outputPath('UI-04.png') }),
           contentType: 'image/png'
         });
 
-        await back.click();
+        await page.getByRole('button', { name: 'Pano', exact: true }).click();
+        await page.getByRole('link', { name: 'Taleplerim', exact: true }).click();
 
         await expect(page).toHaveURL(
           new RegExp("/student/note-requests$")

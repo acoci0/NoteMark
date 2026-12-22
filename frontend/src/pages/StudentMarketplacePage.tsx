@@ -404,8 +404,7 @@ export default function StudentMarketplacePage() {
     const now = Date.now();
     const next = requests.reduce((earliest, request) => {
       const deadline = closingTime(request);
-      const spotlight = request.spotlightUntil ? Date.parse(request.spotlightUntil) : 0;
-      return Math.min(earliest, deadline > now ? deadline : Infinity, spotlight > now ? spotlight : Infinity);
+      return Math.min(earliest, deadline > now ? deadline : Infinity);
     }, Number.POSITIVE_INFINITY);
     if (!Number.isFinite(next)) return;
     const timeout = window.setTimeout(() => setBoardTime(Date.now()), Math.min(next - now, 2_147_483_647));
@@ -951,7 +950,7 @@ export default function StudentMarketplacePage() {
           {displayedRequests.map(
             (request) => (
               <article
-                className={`marketplace-card${request.spotlightUntil && Date.parse(request.spotlightUntil) > currentTime
+                className={`marketplace-card${request.priority === "Priority"
                   ? " marketplace-card--spotlight" : ""}`}
                 key={request.id}
                 data-request-id={request.id}

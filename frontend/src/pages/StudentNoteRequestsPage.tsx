@@ -18,6 +18,8 @@ import {
 
 import {
   Link,
+  useLocation,
+  useNavigationType,
   useSearchParams,
 } from "react-router-dom";
 
@@ -64,6 +66,8 @@ export default function StudentNoteRequestsPage({
   ] = useState("");
 
   const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const navigationType = useNavigationType();
   const requestedId = searchParams.get("talep");
   const [progressById, setProgressById] = useState<Record<string, StudentRequestProgress>>({});
   const [progressFailed, setProgressFailed] = useState(false);
@@ -490,9 +494,18 @@ export default function StudentNoteRequestsPage({
     return expiredAt ? { ...request, expiredAt, lifecycleStatus: "Closed" as const } : request;
   }).filter((request) => view !== "paused" || !!requestedId || request.lifecycleStatus === "Paused");
 
+  const detail = requestedId ? visibleRequests.find(item => item.id === requestedId) : undefined;
+  // History restores the link state on reload and back/forward navigation.
+  const justCreated = navigationType === "PUSH" && location.state?.createdRequestId === requestedId;
+  const detailDescription = detail?.expiredAt
+    ? "Talebinizin yayın süresi sona erdi."
+    : justCreated && detail?.lifecycleStatus === "Active"
+      ? "Yeni talep kartınız oluşturuldu."
+      : "Talebinizin detaylarını inceleyin.";
+
   return (
     <div className="student-requests-page" data-view={view}>
-      <header className="student-requests-header">
+      <header className="student-requests-header" data-detail={!!requestedId}>
         <div>
           <span className="section-kicker">
             NOTMARK
@@ -503,21 +516,21 @@ export default function StudentNoteRequestsPage({
               {requestedId ? "Talep Detayı" : view === "paused" ? "Beklemeye Aldıklarım" : "Taleplerim"}
             </h1>
 
-            {!loading && (!error || visibleRequests.length > 0) && (
+            {!requestedId && !loading && (!error || visibleRequests.length > 0) && (
               <span className="student-request-count">
                 {visibleRequests.length} talep
               </span>
             )}
           </div>
 
-          <p>
-            {view === "paused"
+          {requestedId ? (
+            detail && <p>{detailDescription}</p>
+          ) : (
+            <p>{view === "paused"
               ? "Beklemeye aldığınız talepleri yeniden etkinleştirin veya kaldırın."
-              : "Not taleplerinizi yönetin; beklemeye alın veya ihtiyaç kalmadığında silin."}
-          </p>
+              : "Not taleplerinizi yönetin; beklemeye alın veya ihtiyaç kalmadığında silin."}</p>
+          )}
         </div>
-
-        {requestedId && <Link className="secondary-button nm-action nm-return-requests-action" to="/student/note-requests">Tüm taleplerime dön</Link>}
       </header>
 
       {notice && (
