@@ -52,19 +52,19 @@ const accents: {
 }[] = [
   {
     value: "yellow",
-    label: "Sarı",
+    label: "Kehribar Sarısı",
   },
   {
     value: "purple",
-    label: "Mor",
+    label: "Kraliyet Moru",
   },
   {
     value: "blue",
-    label: "Mavi",
+    label: "Elektrik Mavisi",
   },
   {
     value: "pink",
-    label: "Gül pembesi",
+    label: "Gül Pembesi",
   },
 ];
 

@@ -49,7 +49,16 @@
   outline-offset: 2px;
 }
 .request-priority-choices { min-inline-size: 0; container-type: inline-size; }
-.request-priority-choices h2 { margin: 0 0 .35rem; font-size: 1.15rem; font-weight: 750; }
+.note-request-form .request-summary-heading {
+  align-items: center;
+  margin-bottom: .65rem;
+}
+.note-request-form .request-summary-heading h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
 .note-request-panel.request-priority-choices > p {
   font-family: Arial, sans-serif;
   font-size: min(.84rem, 3.8cqi);

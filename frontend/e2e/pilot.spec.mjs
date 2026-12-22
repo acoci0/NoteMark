@@ -654,3 +654,59 @@ test('7.13: migrate green and fit the priority panel at mobile widths', async ({
     }
   }
 });
+
+for (const theme of ['light', 'dark']) {
+  test(`7.14: theme picker and request headings (${theme})`, async ({page}) => {
+    await setup(page);
+    await page.goto('/student/settings');
+    await page.evaluate(theme => localStorage.setItem('notmark_student_appearance_v1',
+      JSON.stringify({theme, accent:'pink', motion:'off'})), theme);
+    await page.reload();
+    const shell = page.locator('.student-app-shell');
+    await expect(shell).toHaveAttribute('data-theme',theme);
+    const buttons = page.locator('.student-accent-option');
+    await expect(buttons.locator('strong')).toHaveText([
+      'Kehribar Sarısı','Kraliyet Moru','Elektrik Mavisi','Gül Pembesi'
+    ]);
+    await expect(buttons.locator('.student-accent-swatch').evaluateAll(nodes =>
+      nodes.map(el => getComputedStyle(el).backgroundColor))).resolves.toEqual([
+      'rgb(255, 176, 0)','rgb(120, 81, 217)','rgb(22, 119, 255)','rgb(214, 90, 145)'
+    ]);
+    for (const width of [320,375,390,1440]) {
+      await page.setViewportSize({width,height:844});
+      const boxes = await buttons.evaluateAll(nodes => nodes.map(el => {
+        const {x,y,width,height} = el.getBoundingClientRect();
+        return {x,y,width,height,overflow:el.scrollWidth-el.clientWidth};
+      }));
+      expect(new Set(boxes.map(b=>b.x)).size).toBe(width < 760 ? 2 : 4);
+      expect(new Set(boxes.map(b=>b.y)).size).toBe(width < 760 ? 2 : 1);
+      for (const box of boxes) {
+        expect(Math.abs(box.width-boxes[0].width)).toBeLessThanOrEqual(1);
+        expect(Math.abs(box.height-boxes[0].height)).toBeLessThanOrEqual(1);
+        expect(box.overflow).toBeLessThanOrEqual(1);
+      }
+    }
+    for (const accent of ['yellow','purple','blue','pink']) {
+      await page.locator('.student-accent-option--'+accent).click();
+      await expect(shell).toHaveAttribute('data-accent',accent);
+      await expect(buttons.locator('svg')).toHaveCount(1);
+      await page.goto('/student/note-requests/new');
+      await expect(shell).toHaveAttribute('data-accent',accent);
+      const headers = page.locator('.request-summary-heading');
+      await expect(headers.locator('h2')).toHaveText(['Talep Önceliği','Tahmini Fiyat']);
+      await expect(headers.locator('svg')).toHaveCount(2);
+      await expect(page.locator('.request-price-summary')).toHaveCSS('box-shadow',/inset/);
+      for (const width of [1440,320,375,390]) {
+        await page.setViewportSize({width,height:844});
+        const sizes = await page.locator('.note-request-form .note-request-step').evaluateAll(nodes =>
+          nodes.map(el => [el.offsetWidth,el.offsetHeight,getComputedStyle(el).color]));
+        expect(sizes).toHaveLength(4);
+        for (const size of sizes) expect(size).toEqual(sizes[0]);
+        for (const h of await headers.all()) {
+          expect(await h.evaluate(el => el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+        }
+      }
+      await page.goto('/student/settings');
+    }
+  });
+}
