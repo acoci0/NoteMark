@@ -125,7 +125,7 @@ async function checkIcon(icon) {
 }
 
 for (const theme of ['light', 'dark']) {
-  for (const accent of ['blue', 'green', 'purple', 'yellow']) {
+  for (const accent of ['blue', 'pink', 'purple', 'yellow']) {
     for (const width of [320, 375, 390, 414, 1440]) {
 
       test(`UI-01/UI-05/UI-06 ${theme}/${accent}/${width}`,
@@ -318,7 +318,7 @@ for (const theme of ['light', 'dark']) {
             expect(box.y).toBeGreaterThanOrEqual(0);
             expect(box.y + box.height).toBeLessThanOrEqual(901);
             if (action === 'close') {
-              if (accent === 'green' && testInfo.project.name === 'mobile-webkit') {
+              if (accent === 'pink' && testInfo.project.name === 'mobile-webkit') {
                 await page.screenshot({path:testInfo.outputPath('status-open.png')});
               }
               await expect(bubble.locator('svg')).toHaveCount(0);
@@ -339,7 +339,7 @@ for (const theme of ['light', 'dark']) {
           expect(first.x + first.width).toBeLessThanOrEqual(last.x + 1);
           const stats = page.locator('.student-profile-stat-card');
           await expect(stats).toHaveCount(3);
-          if (accent === 'green' && testInfo.project.name === 'mobile-webkit') {
+          if (accent === 'pink' && testInfo.project.name === 'mobile-webkit') {
             await page.locator('.student-profile-stats').screenshot({path:testInfo.outputPath('stats.png')});
           }
           const positions = await stats.evaluateAll(nodes => nodes.map(node => {
@@ -577,7 +577,7 @@ for (const theme of ['light', 'dark']) {
 // NM75_FORM_ACCEPTANCE
 
 for (const theme of ['light', 'dark']) {
-  for (const accent of ['blue', 'green', 'purple', 'yellow']) {
+  for (const accent of ['blue', 'pink', 'purple', 'yellow']) {
     for (const width of [320, 375, 390, 414]) {
       test(`NM75-FORM ${theme}/${accent}/${width}`, async ({ page }) => {
         await page.setViewportSize({ width, height: 900 });

@@ -5118,12 +5118,19 @@ td {
   --student-accent-rgb: 41, 121, 232;
 }
 
-.student-app-shell[data-accent="green"] {
-  --student-accent: #16a875;
-  --student-accent-strong: #0c8d61;
-  --student-accent-soft: #e5f8f0;
+.student-app-shell[data-accent="pink"] {
+  --student-accent: #bd3f79;
+  --student-accent-strong: #99275d;
+  --student-accent-soft: #fce6f0;
   --student-accent-text: #ffffff;
-  --student-accent-rgb: 22, 168, 117;
+  --student-accent-rgb: 189, 63, 121;
+}
+.student-app-shell[data-accent="pink"][data-theme="dark"] {
+  --student-accent: #e879ab;
+  --student-accent-strong: #ffacd0;
+  --student-accent-soft: #492036;
+  --student-accent-text: #270e1b;
+  --student-accent-rgb: 232, 121, 171;
 }
 
 /* Koyu tema */
@@ -5677,9 +5684,9 @@ select,
   background: #2979e8;
 }
 
-.student-accent-option--green
+.student-accent-option--pink
 .student-accent-swatch {
-  background: #16a875;
+  background: #d65a91;
 }
 
 .student-settings-footer {
@@ -6785,7 +6792,7 @@ select:focus,
    GREEN LOGO
    ========================================================= */
 
-.student-app-shell[data-accent="green"] {
+.student-app-shell[data-accent="pink"] {
   --notmark-logo-bg-start: #145c4c;
   --notmark-logo-bg-end: #182a2d;
 
@@ -6871,7 +6878,7 @@ select:focus,
 
 /* YEŞİL */
 
-.student-app-shell[data-accent="green"] {
+.student-app-shell[data-accent="pink"] {
   --notmark-logo-bg-start: #1d443d;
   --notmark-logo-bg-end: #111f22;
 
@@ -7002,7 +7009,7 @@ select:focus,
 .student-app-shell[data-accent="yellow"],
 .student-app-shell[data-accent="purple"],
 .student-app-shell[data-accent="blue"],
-.student-app-shell[data-accent="green"] {
+.student-app-shell[data-accent="pink"] {
   --notmark-logo-bg-start: #3a3020;
   --notmark-logo-bg-end: #171b24;
 
@@ -7200,7 +7207,7 @@ select:focus,
 .student-app-shell[data-accent="blue"]
 .student-brand__name > span,
 
-.student-app-shell[data-accent="green"]
+.student-app-shell[data-accent="pink"]
 .student-brand__name > span {
   color:
     var(--notmark-brand-orange) !important;
@@ -7389,7 +7396,7 @@ select:focus,
 .student-app-shell[data-accent="blue"]
 .student-brand__name > span,
 
-.student-app-shell[data-accent="green"]
+.student-app-shell[data-accent="pink"]
 .student-brand__name > span {
   color:
     var(--notmark-orange) !important;
@@ -7573,7 +7580,7 @@ select:focus,
 .student-app-shell[data-accent="blue"]
 .student-brand__name > span,
 
-.student-app-shell[data-accent="green"]
+.student-app-shell[data-accent="pink"]
 .student-brand__name > span {
   color:
     #fe6b11 !important;
@@ -7670,7 +7677,7 @@ select:focus,
 .student-app-shell[data-accent="yellow"] .student-brand__name > span,
 .student-app-shell[data-accent="purple"] .student-brand__name > span,
 .student-app-shell[data-accent="blue"] .student-brand__name > span,
-.student-app-shell[data-accent="green"] .student-brand__name > span {
+.student-app-shell[data-accent="pink"] .student-brand__name > span {
   color: #ff6f0f !important;
 }
 
@@ -15195,7 +15202,7 @@ textarea {
 .student-shell[data-accent="blue"]
 .student-brand__mark,
 
-.student-shell[data-accent="green"]
+.student-shell[data-accent="pink"]
 .student-brand__mark {
   border-color:
     rgba(
@@ -18496,10 +18503,10 @@ span {
   --earnings-accent-rgb: 67, 139, 232;
 }
 
-.student-app-shell[data-accent="green"]
+.student-app-shell[data-accent="pink"]
 .student-earnings-page {
-  --earnings-accent: #28a774;
-  --earnings-accent-rgb: 40, 167, 116;
+  --earnings-accent: var(--student-accent);
+  --earnings-accent-rgb: var(--student-accent-rgb);
 }
 
 .student-earnings-page {

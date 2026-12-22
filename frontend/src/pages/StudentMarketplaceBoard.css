@@ -400,3 +400,17 @@
 .student-app-shell .board-sort summary {
   border-color: var(--student-text);
 }
+
+.student-request-card .marketplace-listing__header {
+  align-items: start;
+}
+.request-published {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  align-items: center;
+  margin-block: .75rem;
+  font-size: .82rem;
+  color: var(--student-muted);
+}
+.request-published strong { color: var(--student-text); }

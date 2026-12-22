@@ -947,21 +947,21 @@ export default function StudentNoteRequestPage() {
           </label>
         </section>
 
-        <fieldset className="note-request-panel request-priority-choices">
-          <legend>Talep önceliği</legend>
-          <p>Öncelik görünürlüğü artırır; teslim süresi garantisi vermez.</p>
-          <div className="request-priority-choices__grid">
+        <section className="note-request-panel request-priority-choices">
+          <h2 id="priority-title">Talep Önceliği</h2>
+          <p>Öncelik görünürlüğü artırır, teslim garantisi vermez.</p>
+          <div className="request-priority-choices__grid" role="radiogroup" aria-labelledby="priority-title">
             {REQUEST_PRIORITY_OPTIONS.map((option) => (
               <label key={option.value} className="request-priority-choice">
                 <input type="radio" name="request-priority" value={option.value}
                   checked={priority === option.value} onChange={() => setPriority(option.value)} />
                 <span><NoteRequestPriorityBadge priority={option.value} /></span>
-                <small>{option.value === "Priority" ? "72 saat" : `${option.days} gün`} · {option.extra}</small>
+                <small>{option.days} gün · {option.extra}</small>
                 <small>{option.visibility}</small>
               </label>
             ))}
           </div>
-        </fieldset>
+        </section>
 
         <aside className="note-request-price-card request-price-summary">
           <div aria-live="polite">

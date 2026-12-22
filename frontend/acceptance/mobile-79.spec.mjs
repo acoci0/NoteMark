@@ -97,7 +97,7 @@ async function cardLayout(page, path, statusClass, count, mobile) {
 }
 
 for (const theme of ['light', 'dark']) {
-  for (const accent of ['blue', 'green', 'purple', 'yellow']) {
+  for (const accent of ['blue', 'pink', 'purple', 'yellow']) {
     for (const width of [320, 375, 390, 414, 430, 1440]) {
       test('mobile 7.9 ' + [theme, accent, width].join('/'), async ({ page }) => {
         const mobile = width <= 650;
@@ -172,7 +172,7 @@ for (const theme of ['light', 'dark']) {
 }
 
 // Use identical seeded pages on main and on the branch for visual comparison.
-for (const [theme, accent] of [['light', 'green'], ['dark', 'yellow']]) {
+for (const [theme, accent] of [['light', 'pink'], ['dark', 'yellow']]) {
   for (const width of [320, 414, 1440]) {
     test('gallery 7.9 ' + theme + '/' + width, async ({ page }, info) => {
       await setup(page, width, theme, accent);
@@ -195,7 +195,7 @@ for (const [theme, accent] of [['light', 'green'], ['dark', 'yellow']]) {
   }
 }
 
-for (const width of [320, 375, 390]) for (const theme of ['light', 'dark']) for (const accent of ['green', 'yellow']) {
+for (const width of [320, 375, 390]) for (const theme of ['light', 'dark']) for (const accent of ['pink', 'yellow']) {
   test(`edge ${width} ${theme} ${accent}`, async ({ page }, info) => {
     await setup(page, width, theme, accent);
     const date = '2027-01-02T14:40:00Z';
@@ -249,7 +249,7 @@ for (const width of [320, 375, 390]) for (const theme of ['light', 'dark']) for 
     expect(bounds.right).toBeCloseTo(width,0);
     await fits(page);
     await expect(page.locator('.notmark-request-state')).toHaveText(['Aktif','Beklemede','Kapalı','Süresi doldu']);
-    await expect(cards.locator('time')).toHaveText(['02/01/2027']);
+    await expect(cards.locator('time')).toHaveText(['Son Gün: 02/01/2027']);
     await expect(cards.locator('.request-suggestion')).toHaveText([90,90,100].map(n => `Talebin önerilen fiyatı: ${n}–${n+50} TL`));
     for (const i of [0, 1, 2, 3]) {
       await expect(cards.nth(i).locator('.request-preview-card .request-suggestion')).toHaveCount([2,1,0,0][i]);

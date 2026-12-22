@@ -1,3 +1,4 @@
+import { RequestCardInfo } from "../components/RequestCardInfo";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -217,21 +218,7 @@ export default function StudentNoteSubmissionsPage() {
                   className="student-request-card"
                   key={submission.id}
                 >
-                  <div className="student-request-card__top">
-                    <div className="student-request-card__icon">
-                      <FileText size={21} />
-                    </div>
-
-                    <div className="student-request-card__title">
-                      <h2>
-                        {submission.title}
-                      </h2>
-
-                      <p>
-                        {submission.courseName}
-                      </p>
-                    </div>
-
+                  <RequestCardInfo item={submission} status={
                     <span
                       data-status={submission.status}
                       className={`note-submission-status nm-compact-status ${status.className}`}
@@ -239,17 +226,7 @@ export default function StudentNoteSubmissionsPage() {
                       <StatusIcon size={14} />
                       {status.label}
                     </span>
-                  </div>
-
-                  <div className="student-request-card__academic">
-                    <span>
-                      {submission.universityName}
-                    </span>
-
-                    <span>
-                      {submission.departmentName}
-                    </span>
-                  </div>
+                  } />
 
                   <div className="student-request-card__details">
                     <div>

@@ -439,7 +439,7 @@ async function measure(locator, label, kind = 'text') {
 }
 
 for (const theme of ['light', 'dark']) {
-  for (const accent of ['yellow', 'purple', 'blue', 'green']) {
+  for (const accent of ['yellow', 'purple', 'blue', 'pink']) {
     test(`L3 ${theme}/${accent}`, async ({ page }) => {
       test.setTimeout(120000);
       await setup(page);

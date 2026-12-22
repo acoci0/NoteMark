@@ -1,3 +1,4 @@
+import { getContentTypeLabel } from "../utils/getContentTypeLabel";
 import { createPortal } from "react-dom";
 import { useLocation } from "react-router-dom";
 import {
@@ -5,14 +6,11 @@ import {
   CheckCircle2,
   AlertTriangle,
   FileText,
-  CalendarDays,
   ArrowUpDown,
   Check,
   ChevronDown,
   Search,
   FileUp,
-  ListChecks,
-  Sparkles,
   X,
 } from "lucide-react";
 
@@ -30,12 +28,11 @@ import {
 } from "axios";
 
 import studentApi from "../api/studentClient";
-import { formatRequestDeadline } from "../utils/formatRequestDeadline";
 import { useStudentAuth } from "../auth/StudentAuthContext";
-import { REQUEST_PRIORITY_OPTIONS, NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
+import { REQUEST_PRIORITY_OPTIONS } from "../components/NoteRequestPriority";
 
 import StudentEmptyAction from "../components/StudentEmptyAction";
-import "./StudentMarketplaceBoard.css";
+import { RequestCardInfo } from "../components/RequestCardInfo";
 
 import type {
   MarketplaceNoteRequest,
@@ -961,39 +958,7 @@ export default function StudentMarketplacePage() {
                 tabIndex={-1}
                 aria-label={`${request.courseName} · ${request.topic}`}
               >
-                <div className="marketplace-listing__header">
-                  <div className="marketplace-card__icon" aria-hidden="true">
-                    {request.contentType === "StudyQuestions" ? <ListChecks size={21} />
-                      : request.contentType === "DetailedSummary" ? <Sparkles size={21} />
-                        : <FileText size={21} />}
-                  </div>
-                  <div className="marketplace-listing__title">
-                    <h2>{request.courseName}</h2>
-                    <p>{request.topic}</p>
-                  </div>
-                  <NoteRequestPriorityBadge priority={request.priority} />
-                </div>
-
-                <div className="marketplace-listing__details">
-                  <div className="marketplace-listing__academic">
-                    {[request.universityName, request.departmentName, `${request.classLevel}. sınıf`].join(" · ")}
-                  </div>
-                  <div className="marketplace-listing__requirements">
-                    <span className="marketplace-listing__pill">
-                      {getContentTypeLabel(request.contentType)}{request.questionCount ? ` · ${request.questionCount} soru` : ""}
-                    </span>
-                    {request.expiresAt && <span className="marketplace-listing__deadline">
-                      <CalendarDays size={14} aria-hidden="true" />
-                      <time dateTime={request.expiresAt}>
-                        Son Gün: {formatRequestDeadline(request.expiresAt)}
-                      </time>
-                    </span>}
-                  </div>
-                </div>
-
-                {request.additionalNotes && (
-                  <p className="marketplace-listing__note"><strong>Ek açıklama</strong> {request.additionalNotes}</p>
-                )}
+                <RequestCardInfo item={request} />
 
                 <div className="marketplace-listing__footer">
                   <div className="marketplace-listing__price">
@@ -1244,24 +1209,6 @@ export default function StudentMarketplacePage() {
       )}
     </div>
   );
-}
-
-function getContentTypeLabel(
-  contentType: string
-) {
-  switch (contentType) {
-    case "NoteOnly":
-      return "Yalnızca ders notu";
-
-    case "DetailedSummary":
-      return "Ders notunun detaylı özeti";
-
-    case "StudyQuestions":
-      return "Çalışma soruları";
-
-    default:
-      return contentType;
-  }
 }
 
 /** E3: client preflight; actual PDF bytes remain server-validated. */

@@ -18,7 +18,7 @@ export type StudentAccent =
   | "yellow"
   | "purple"
   | "blue"
-  | "green";
+  | "pink";
 
 export type StudentMotion =
   | "full"
@@ -83,7 +83,7 @@ function isAccent(
     value === "yellow" ||
     value === "purple" ||
     value === "blue" ||
-    value === "green"
+    value === "pink"
   );
 }
 
@@ -110,9 +110,7 @@ function readStoredAppearance():
 
   try {
     const parsed =
-      JSON.parse(stored) as Partial<
-        StoredAppearance
-      >;
+      JSON.parse(stored) as Partial<Record<keyof StoredAppearance, unknown>>;
 
     return {
       theme:
@@ -121,7 +119,7 @@ function readStoredAppearance():
           : DEFAULT_APPEARANCE.theme,
 
       accent:
-        isAccent(parsed.accent)
+        parsed.accent === "green" ? "pink" : isAccent(parsed.accent)
           ? parsed.accent
           : DEFAULT_APPEARANCE.accent,
 

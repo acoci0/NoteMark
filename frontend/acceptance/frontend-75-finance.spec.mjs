@@ -71,7 +71,7 @@ const ranges = [
 ];
 
 for (const theme of ['light', 'dark']) {
-  for (const accent of ['blue', 'green', 'purple', 'yellow']) {
+  for (const accent of ['blue', 'pink', 'purple', 'yellow']) {
     for (const width of [320, 375, 390, 1440]) {
 
       test(`UI-02 ${theme}/${accent}/${width}`,
