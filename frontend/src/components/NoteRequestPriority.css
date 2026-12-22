@@ -50,7 +50,16 @@
 }
 .request-priority-choices { min-inline-size: 0; container-type: inline-size; }
 .request-priority-choices h2 { margin: 0 0 .35rem; font-size: 1.15rem; font-weight: 750; }
-.note-request-panel.request-priority-choices > p { font-size: min(.84rem, 4cqi); line-height: 1.5; margin: 0 0 .7rem; color: var(--student-muted); }
+.note-request-panel.request-priority-choices > p {
+  font-family: Arial, sans-serif;
+  font-size: min(.84rem, 3.8cqi);
+  font-weight: 400;
+  letter-spacing: -.02em;
+  line-height: 1.5;
+  margin: 0 0 .7rem;
+  color: var(--student-muted);
+  -webkit-text-size-adjust: 100%;
+}
 .request-priority-choices__grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
