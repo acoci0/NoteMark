@@ -54,6 +54,17 @@
 }
 #root .student-app-shell[data-theme] :is(
   .note-request-header, .student-earnings-heading, .student-requests-header[data-detail="true"]
+) h1 {
+  font-size: clamp(32px, 3vw, 40px) !important;
+  font-weight: 800 !important;
+  letter-spacing: -.035em !important;
+  line-height: 1.08 !important;
+  @media (max-width: 680px) {
+    font-size: clamp(22px, 7.2vw, 31px) !important;
+  }
+}
+#root .student-app-shell[data-theme] :is(
+  .note-request-header, .student-earnings-heading, .student-requests-header[data-detail="true"]
 ) > div:first-child > p {
   font: 400 var(--page-description-size)/1.5 Arial, sans-serif !important;
   letter-spacing: -.02em;

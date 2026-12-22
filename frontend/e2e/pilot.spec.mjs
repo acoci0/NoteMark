@@ -780,3 +780,21 @@ test('7.15: yönetici çerçevesi turuncu kalır', async ({page}) => {
   await page.goto('/settings');
   await expect(page.locator('.admin-settings-panel').first()).toHaveCSS('border-top-color', /255, 107, 11/);
 });
+
+test('7.15: öncelikli kart ve vurgu panoya birlikte girip çıkar', async ({ page }) => {
+  let active = true;
+  await setup(page, {board: route => body(route, active
+    ? [{...requestBase, priority:'Priority', spotlightUntil:null}]
+    : [])});
+  await page.goto('/student/marketplace');
+  const card = page.locator('.marketplace-card');
+  await expect(card).toHaveClass(/marketplace-card--spotlight/);
+  for (const visible of [false, true, false]) {
+    active = visible;
+    const refreshed = page.waitForResponse(r => r.url().includes('/note-requests/marketplace'));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await refreshed;
+    await expect(card).toHaveCount(visible ? 1 : 0);
+    if (visible) await expect(card).toHaveClass(/marketplace-card--spotlight/);
+  }
+});

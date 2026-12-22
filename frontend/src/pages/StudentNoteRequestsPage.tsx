@@ -510,11 +510,13 @@ export default function StudentNoteRequestsPage({
             )}
           </div>
 
-          <p>
-            {requestedId ? "Yeni talep kartınız oluşturuldu." : view === "paused"
+          {requestedId ? (
+            visibleRequests.length > 0 && <p>Yeni talep kartınız oluşturuldu.</p>
+          ) : (
+            <p>{view === "paused"
               ? "Beklemeye aldığınız talepleri yeniden etkinleştirin veya kaldırın."
-              : "Not taleplerinizi yönetin; beklemeye alın veya ihtiyaç kalmadığında silin."}
-          </p>
+              : "Not taleplerinizi yönetin; beklemeye alın veya ihtiyaç kalmadığında silin."}</p>
+          )}
         </div>
       </header>
 
