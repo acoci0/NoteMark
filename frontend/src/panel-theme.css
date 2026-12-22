@@ -1,0 +1,102 @@
+/* Shared finance frame. Keep theme tokens local to each application shell. */
+.student-app-shell {
+  --panel-rgb: var(--student-accent-rgb);
+  --panel-ink: var(--student-accent);
+  --page-description-size: clamp(.75rem, 3.4vw, .9375rem);
+}
+.admin-app-shell {
+  --panel-rgb: 255, 107, 11;
+  --panel-ink: #ff6b0b;
+}
+:is(.student-app-shell, .admin-app-shell) {
+  --panel-edge: rgba(var(--panel-rgb), var(--notmark-box-border-alpha));
+  --panel-shadow: 0 0 0 1px rgba(var(--panel-rgb), .018), 0 10px 28px rgba(8,15,27,.08);
+  --panel-hover-shadow:
+    inset 3px 0 0 rgba(var(--panel-rgb), var(--notmark-box-hover-edge-alpha)),
+    0 0 0 1px rgba(var(--panel-rgb), .13),
+    0 0 20px rgba(var(--panel-rgb), var(--notmark-box-hover-glow-alpha)),
+    0 14px 34px rgba(7,14,25,.13);
+}
+#root :is(.student-app-shell, .admin-app-shell)[data-theme] main :is(
+  .student-profile-stat-card, .student-profile-section, .student-verification-form,
+  .student-verification-card, .marketplace-card, .marketplace-empty,
+  .student-request-card, .student-requests-empty, .note-submissions-empty,
+  .student-purchase-card, .student-purchases-empty, .student-earning-card,
+  .student-earnings-panel, .student-transaction-summary > div,
+  .note-request-panel, .note-request-price-card, .student-settings-panel,
+  .student-settings-footer, .panel, .stat-card, .report-stat-card, .review-card,
+  .admin-settings-panel, .admin-note-section, .audit-log-detail-panel
+) {
+  border: 1px solid var(--panel-edge) !important;
+  box-shadow: var(--panel-stripe, inset 0 0 transparent), var(--panel-shadow) !important;
+  transition: var(--panel-transition, border-color .3s ease, box-shadow .3s ease, background-color .3s ease) !important;
+
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      border-color: rgba(var(--panel-rgb), var(--notmark-box-hover-border-alpha)) !important;
+      box-shadow: var(--panel-hover-shadow) !important;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    transition: none !important;
+  }
+
+}
+[data-motion="off"] { --panel-transition: none; }
+.request-price-summary { --panel-stripe: inset 3px 0 0 var(--student-accent); }
+
+#root :is(.student-app-shell, .admin-app-shell)[data-theme] :is(
+  header .section-kicker, .page-heading .section-kicker, .student-earnings-heading > div:first-child > span,
+  .admin-settings-panel__kicker
+) {
+  color: var(--panel-ink) !important;
+  text-shadow: 0 0 14px rgba(var(--panel-rgb), .15) !important;
+}
+#root .student-app-shell[data-theme] :is(
+  .note-request-header, .student-earnings-heading, .student-requests-header[data-detail="true"]
+) > div:first-child > p {
+  font: 400 var(--page-description-size)/1.5 Arial, sans-serif !important;
+  letter-spacing: -.02em;
+  color: var(--student-muted) !important;
+  max-width: none;
+  margin: 8px 0 0;
+  -webkit-text-size-adjust: 100%;
+}
+.student-requests-header[data-detail="true"] { margin-bottom: 1rem !important; }
+.student-app-shell .request-price-summary > div:first-child > strong:not(.request-price-error) {
+  font-size: clamp(16px, 4.55vw, 22px);
+  margin-top: .6rem;
+}
+.request-price-summary .request-price-summary__details {
+  margin: .6rem 0 0;
+  font-size: .8rem;
+  line-height: 1.5;
+}
+
+#root .student-app-shell .student-account-area {
+  --account-light: 0 0 13px rgba(var(--panel-rgb), .19);
+  border-color: rgba(var(--panel-rgb), .52) !important;
+  box-shadow: var(--account-light) !important;
+}
+#root .student-app-shell .student-account-area :is(
+  .student-notification-trigger, .student-account-chip, .student-settings-button, .student-logout-button
+) {
+  border-color: rgba(var(--panel-rgb), .44) !important;
+  box-shadow: none !important;
+}
+#root .student-app-shell .student-account-area :is(
+  [aria-current="page"], .student-notification-trigger[aria-expanded="true"]
+) {
+  border-color: var(--student-accent) !important;
+  box-shadow: var(--account-light) !important;
+}
+@media (max-width: 768px) {
+  /* Anchor to the full app bar instead of the right-aligned button group. */
+  .student-app-shell .student-appbar .student-account-area { position: static; }
+  .student-app-shell .student-appbar .student-notification-popover {
+    inset-inline: 0;
+    margin-inline: auto;
+    width: min(380px, calc(100vw - 24px));
+    max-height: min(530px, calc(100dvh - 165px));
+  }
+}

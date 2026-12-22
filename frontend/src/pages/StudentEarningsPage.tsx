@@ -709,8 +709,7 @@ export default function StudentEarningsPage() {
           </h1>
 
           <p>
-            Satış gelirlerinizi, alış giderlerinizi
-            ve finansal hareketlerinizi tek merkezden takip edin.
+            Hesabınızın finansal durumunu bu alandan takip edin.
           </p>
         </div>
 
@@ -773,7 +772,7 @@ export default function StudentEarningsPage() {
           </strong>
 
           <small>
-            Satın alınan notlar
+            Alışta harcanan gider
           </small>
         </article>
 

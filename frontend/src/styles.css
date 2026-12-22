@@ -33036,21 +33036,21 @@ input[type="file"]::file-selector-button {
    Tüm öğrenci kartları / panelleri aynı hover konsepti
    ========================================================= */
 
-.student-app-shell {
+:is(.student-app-shell, .admin-app-shell) {
   --notmark-box-border-alpha: .24;
   --notmark-box-hover-border-alpha: .70;
   --notmark-box-hover-glow-alpha: .15;
   --notmark-box-hover-edge-alpha: .88;
 }
 
-.student-app-shell[data-theme="light"] {
+:is(.student-app-shell, .admin-app-shell)[data-theme="light"] {
   --notmark-box-border-alpha: .18;
   --notmark-box-hover-border-alpha: .54;
   --notmark-box-hover-glow-alpha: .10;
   --notmark-box-hover-edge-alpha: .70;
 }
 
-.student-app-shell[data-theme="dark"] {
+:is(.student-app-shell, .admin-app-shell)[data-theme="dark"] {
   --notmark-box-border-alpha: .26;
   --notmark-box-hover-border-alpha: .72;
   --notmark-box-hover-glow-alpha: .17;

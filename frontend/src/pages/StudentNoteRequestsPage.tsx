@@ -492,7 +492,7 @@ export default function StudentNoteRequestsPage({
 
   return (
     <div className="student-requests-page" data-view={view}>
-      <header className="student-requests-header">
+      <header className="student-requests-header" data-detail={!!requestedId}>
         <div>
           <span className="section-kicker">
             NOTMARK
@@ -503,7 +503,7 @@ export default function StudentNoteRequestsPage({
               {requestedId ? "Talep Detayı" : view === "paused" ? "Beklemeye Aldıklarım" : "Taleplerim"}
             </h1>
 
-            {!loading && (!error || visibleRequests.length > 0) && (
+            {!requestedId && !loading && (!error || visibleRequests.length > 0) && (
               <span className="student-request-count">
                 {visibleRequests.length} talep
               </span>
@@ -511,13 +511,11 @@ export default function StudentNoteRequestsPage({
           </div>
 
           <p>
-            {view === "paused"
+            {requestedId ? "Yeni talep kartınız oluşturuldu." : view === "paused"
               ? "Beklemeye aldığınız talepleri yeniden etkinleştirin veya kaldırın."
               : "Not taleplerinizi yönetin; beklemeye alın veya ihtiyaç kalmadığında silin."}
           </p>
         </div>
-
-        {requestedId && <Link className="secondary-button nm-action nm-return-requests-action" to="/student/note-requests">Tüm taleplerime dön</Link>}
       </header>
 
       {notice && (
