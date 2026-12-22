@@ -107,7 +107,7 @@ for (const theme of ['light', 'dark']) {
         const shell = page.locator('.student-app-shell');
         await expect(shell).toHaveAttribute('data-theme', theme);
         await expect(shell).toHaveAttribute('data-accent', accent);
-        await expect(icons).toHaveCount(2);
+        await expect(icons).toHaveCount(4);
         for (const icon of await icons.all()) {
           await expect(icon).toHaveCSS('width', mobile ? '40px' : '34px');
           await expect(icon.locator('svg')).toHaveCSS('width', mobile ? '24px' : '20px');

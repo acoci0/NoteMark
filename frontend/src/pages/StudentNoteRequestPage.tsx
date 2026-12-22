@@ -72,6 +72,34 @@ const CONTENT_OPTIONS: Array<{
   },
 ];
 
+function RequestPanelHeading({ kind }: { kind: "priority" | "price" }) {
+  const priority = kind === "priority";
+  return (
+    <div className="note-request-panel__heading request-summary-heading">
+      <div className="note-request-step" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          {priority ? (
+            <>
+              {[5, 12, 19].map(y => <circle key={y} cx="4" cy={y} r="1.55" fill="currentColor" stroke="none" />)}
+              <path d="M9 5h12M9 12h10M9 19h7" />
+            </>
+          ) : (
+            <>
+              <rect x="2" y="5" width="20" height="13" rx="2.5" />
+              <path d="M2 10a5 5 0 0 0 5-5M17 18a5 5 0 0 1 5-5" />
+              <circle cx="12" cy="11.5" r="2.75" />
+            </>
+          )}
+        </svg>
+      </div>
+      <h2 id={priority ? "priority-title" : "price-title"}>
+        {priority ? "Talep Önceliği" : "Tahmini Fiyat"}
+      </h2>
+    </div>
+  );
+}
+
 export default function StudentNoteRequestPage() {
   // NOTMARK_PILOT_A1_C1_G1_20261207
   const submissionGate = useRef(false);
@@ -948,7 +976,7 @@ export default function StudentNoteRequestPage() {
         </section>
 
         <section className="note-request-panel request-priority-choices">
-          <h2 id="priority-title">Talep Önceliği</h2>
+          <RequestPanelHeading kind="priority" />
           <p>Öncelik görünürlüğü artırır, teslim garantisi vermez.</p>
           <div className="request-priority-choices__grid" role="radiogroup" aria-labelledby="priority-title">
             {REQUEST_PRIORITY_OPTIONS.map((option) => (
@@ -965,7 +993,7 @@ export default function StudentNoteRequestPage() {
 
         <aside className="note-request-price-card request-price-summary">
           <div aria-live="polite">
-            <span>Tahmini fiyat aralığı</span>
+            <RequestPanelHeading kind="price" />
             <strong className={quoteFailed ? "nm-feedback nm-feedback--error request-price-error" : undefined}>
               {quoteFailed && <AlertTriangle size={18} aria-hidden="true" />}
               {priceRange

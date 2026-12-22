@@ -5093,29 +5093,41 @@ td {
 }
 
 /* Vurgu renkleri */
-
 .student-app-shell[data-accent="yellow"] {
-  --student-accent: #f3bd25;
-  --student-accent-strong: #d9a514;
-  --student-accent-soft: #fff5ce;
-  --student-accent-text: #362a06;
-  --student-accent-rgb: 243, 189, 37;
+  --student-accent: #ffb000;
+  --student-accent-strong: #925500;
+  --student-accent-soft: #fff1cc;
+  --student-accent-text: #362206;
+  --student-accent-rgb: 255, 176, 0;
 }
 
 .student-app-shell[data-accent="purple"] {
-  --student-accent: #6c5ce7;
-  --student-accent-strong: #5745d3;
-  --student-accent-soft: #eeeaff;
+  --student-accent: #7851d9;
+  --student-accent-strong: #5932b1;
+  --student-accent-soft: #f0eaff;
   --student-accent-text: #ffffff;
-  --student-accent-rgb: 108, 92, 231;
+  --student-accent-rgb: 120, 81, 217;
 }
 
 .student-app-shell[data-accent="blue"] {
-  --student-accent: #2979e8;
-  --student-accent-strong: #1762c9;
-  --student-accent-soft: #e8f2ff;
-  --student-accent-text: #ffffff;
-  --student-accent-rgb: 41, 121, 232;
+  --student-accent: #1677ff;
+  --student-accent-strong: #075ac7;
+  --student-accent-soft: #e6f1ff;
+  --student-accent-text: #030e20;
+  --student-accent-rgb: 22, 119, 255;
+}
+
+.student-app-shell[data-theme="dark"][data-accent="yellow"] {
+  --student-accent-strong: #ffca55;
+  --student-accent-soft: #402e0c;
+}
+.student-app-shell[data-theme="dark"][data-accent="purple"] {
+  --student-accent-strong: #c2aaff;
+  --student-accent-soft: #322550;
+}
+.student-app-shell[data-theme="dark"][data-accent="blue"] {
+  --student-accent-strong: #83bcff;
+  --student-accent-soft: #102f55;
 }
 
 .student-app-shell[data-accent="pink"] {
@@ -5622,6 +5634,7 @@ select,
 }
 
 .student-accent-option {
+  min-width: 0;
   min-height: 82px;
 
   padding: 14px;
@@ -5653,8 +5666,9 @@ select,
 }
 
 .student-accent-swatch {
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
+  flex: none;
 
   display: grid;
   place-items: center;
@@ -5670,23 +5684,39 @@ select,
 
 .student-accent-option--yellow
 .student-accent-swatch {
-  background: #f3bd25;
+  background: #ffb000;
   color: #362a06;
 }
 
 .student-accent-option--purple
 .student-accent-swatch {
-  background: #6c5ce7;
+  background: #7851d9;
 }
 
 .student-accent-option--blue
 .student-accent-swatch {
-  background: #2979e8;
+  background: #1677ff;
+  color: #030e20;
 }
 
 .student-accent-option--pink
 .student-accent-swatch {
   background: #d65a91;
+}
+
+@media (max-width: 1024px) {
+  .student-accent-option {
+    flex-direction: column;
+    justify-content: center;
+    padding: 12px 4px;
+    gap: 8px;
+    font-size: .84rem;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+  .student-accent-options {
+    grid-auto-rows: 1fr;
+  }
 }
 
 .student-settings-footer {
@@ -18485,26 +18515,7 @@ span {
    NOTMARK STUDENT - EARNINGS
    ========================================================= */
 
-.student-app-shell[data-accent="yellow"]
-.student-earnings-page {
-  --earnings-accent: #e8ad35;
-  --earnings-accent-rgb: 232, 173, 53;
-}
-
-.student-app-shell[data-accent="purple"]
-.student-earnings-page {
-  --earnings-accent: #8b6be8;
-  --earnings-accent-rgb: 139, 107, 232;
-}
-
-.student-app-shell[data-accent="blue"]
-.student-earnings-page {
-  --earnings-accent: #438be8;
-  --earnings-accent-rgb: 67, 139, 232;
-}
-
-.student-app-shell[data-accent="pink"]
-.student-earnings-page {
+.student-app-shell[data-accent] .student-earnings-page {
   --earnings-accent: var(--student-accent);
   --earnings-accent-rgb: var(--student-accent-rgb);
 }

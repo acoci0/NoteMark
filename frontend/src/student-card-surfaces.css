@@ -629,6 +629,7 @@
     ) !important;
 
   box-shadow:
+    inset 3px 0 0 var(--student-accent),
     0 0 0 1px
       rgba(var(--student-accent-rgb), .018),
     0 10px 28px
