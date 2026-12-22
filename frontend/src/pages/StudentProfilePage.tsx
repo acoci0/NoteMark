@@ -2038,10 +2038,7 @@ export default function StudentProfilePage() {
           </span>
 
           <h1>
-            Hoş Geldin<br />
-            <span>
-              {student?.displayName?.trim().replace(/(^|[\s-])\p{L}/gu, initial => initial.toLocaleUpperCase("tr-TR"))}
-            </span>
+            Hoş Geldiniz
           </h1>
 
           <p>
@@ -2292,7 +2289,7 @@ export default function StudentProfilePage() {
                         universityEditorRef.current?.focus({ preventScroll: true });
                       }}
                     >
-                      Seçildi <X size={13} aria-hidden="true" />
+                      <X size={16} aria-hidden="true" />
                     </button>
                   )}
                 </div>
@@ -2470,7 +2467,7 @@ export default function StudentProfilePage() {
                         academicUnitEditorRef.current?.focus({ preventScroll: true });
                       }}
                     >
-                      Seçildi <X size={13} aria-hidden="true" />
+                      <X size={16} aria-hidden="true" />
                     </button>
                   )}
                 </div>
@@ -2653,7 +2650,7 @@ export default function StudentProfilePage() {
                         academicProgramEditorRef.current?.focus({ preventScroll: true });
                       }}
                     >
-                      Seçildi <X size={13} aria-hidden="true" />
+                      <X size={16} aria-hidden="true" />
                     </button>
                   )}
                 </div>

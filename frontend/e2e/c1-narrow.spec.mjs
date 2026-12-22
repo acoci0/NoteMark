@@ -201,7 +201,7 @@ test('C1 narrow',async({page},info)=>{
 
  await page.getByPlaceholder('Örn. Analiz II').fill('Analiz II');
  await page.getByPlaceholder('Örn. İntegral Teknikleri').fill('İntegral Teknikleri');
- for(const [value,duration] of [['Urgent','7 gün'],['Priority','72 saat'],['Normal','14 gün']]){
+ for(const [value,duration] of [['Urgent','7 gün'],['Priority','3 gün'],['Normal','14 gün']]){
  const option=page.locator('.request-priority-choice').filter({hasText:duration}).first();
  await option.click();await expect(option.locator('input')).toBeChecked();
  await expect(option.locator('input')).toHaveValue(value);

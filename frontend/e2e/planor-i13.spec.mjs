@@ -220,7 +220,7 @@ test('I13: clear academic selections, reset dependent IDs and select again', asy
   const state = await setup(page);
   await openForm(page);
   const form = page.locator('form.student-verification-form');
-  await expect(page.locator('.student-profile-header h1 > span')).toHaveText('İpek Işık Coci');
+  await expect(page.locator('.student-profile-header h1')).toHaveText('Hoş Geldiniz');
   await expect(form.locator('h3')).toHaveText('Yeni Öğrencilik Kaydı');
   await expect(form.locator('.registration-help')).toHaveCount(5);
   await expect(page.locator('.student-section-heading p')).toHaveCount(0);
@@ -297,9 +297,6 @@ test('I13: retain all three academic choices when focus leaves before a tap', as
   const form = page.locator('form.student-verification-form');
   const heading = form.locator('h3');
   await expect(heading).toBeVisible();
-  await expect(page.locator('.student-profile-header h1 > span')).toHaveCSS(
-    'font-size', await heading.evaluate(el => getComputedStyle(el).fontSize)
-  );
   const checkFrames = async () => {
     const styles = await form.locator('.university-autocomplete__control, input[type=date], input[type=file]')
       .evaluateAll(nodes => nodes.map(el => {
@@ -333,6 +330,15 @@ test('I13: retain all three academic choices when focus leaves before a tap', as
   await expect(date).toHaveCSS('align-items','center');
   await expect(date).toHaveCSS('padding-top','0px');
   await expect(date).toHaveCSS('padding-bottom','0px');
+  const clears = form.locator('.university-selected-indicator');
+  await expect(clears).toHaveText(['', '', '']);
+  const inset = await date.evaluate(el => getComputedStyle(el).paddingLeft);
+  for (let i = 0; i < 3; i++) {
+    await expect(fields.nth(i)).toHaveCSS('padding-left', inset);
+    const editor = await fields.nth(i).boundingBox();
+    const clear = await clears.nth(i).boundingBox();
+    expect(editor.x + editor.width).toBeLessThanOrEqual(clear.x + 1);
+  }
   const frame = await date.boundingBox();
   const reference = await form.locator('.university-autocomplete__control').first().boundingBox();
   for (const key of ['x','width','height']) expect(Math.abs(frame[key]-reference[key])).toBeLessThanOrEqual(1);

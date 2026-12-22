@@ -1,14 +1,10 @@
+import { RequestCardInfo } from "../components/RequestCardInfo";
 import {
   AlertTriangle,
   BookOpen,
   CalendarDays,
   CircleCheck,
-  FileText,
-  GraduationCap,
-  ListChecks,
-  MessageSquareText,
   Plus,
-  Sparkles,
   PauseCircle,
   PlayCircle,
   Trash2,
@@ -30,8 +26,6 @@ import {
 } from "axios";
 
 import studentApi from "../api/studentClient";
-import { formatRequestDeadline } from "../utils/formatRequestDeadline";
-import { NoteRequestPriorityBadge } from "../components/NoteRequestPriority";
 import StudentEmptyAction from "../components/StudentEmptyAction";
 import StudentRequestProgressPanel from "../components/StudentRequestProgress";
 import { playStudentVerificationGenie } from "../utils/studentVerificationGenie";
@@ -602,121 +596,18 @@ export default function StudentNoteRequestsPage({
               >
                 <div className="student-request-card__accent" />
 
-                <div className="student-request-card__top">
-                  <div className="student-request-card__icon">
-                    {request.contentType ===
-                    "StudyQuestions" ? (
-                      <ListChecks
-                        size={22}
-                      />
-                    ) : request.contentType ===
-                      "DetailedSummary" ? (
-                      <Sparkles
-                        size={22}
-                      />
-                    ) : (
-                      <FileText
-                        size={22}
-                      />
-                    )}
-                  </div>
-
-                  <div className="student-request-card__title">
-                    <h2>
-                      {request.courseName}
-                    </h2>
-
-                    <p>
-                      {request.topic}
-                    </p>
-                  </div>
-
+                <RequestCardInfo item={request} status={
                   <span className={`nm-compact-status notmark-request-state notmark-request-state--${request.lifecycleStatus === "Closed" && request.expiredAt ? "expired" : request.lifecycleStatus.toLowerCase()}`}>
                     {request.lifecycleStatus === "Active" ? <><CircleCheck aria-hidden="true" />Aktif</>
                       : request.lifecycleStatus === "Paused" ? <><PauseCircle aria-hidden="true" />Beklemede</>
                       : request.expiredAt ? "Süresi doldu" : "Kapalı"}
                   </span>
+                } />
+
+                <div className="request-published">
+                  <CalendarDays size={15} aria-hidden="true" />
+                  Yayın tarihi <strong>{formatDate(request.createdAt)}</strong>
                 </div>
-
-                <div className="student-request-card__academic">
-                  <NoteRequestPriorityBadge priority={request.priority} />
-                  {request.expiresAt && <span>Son Gün: <time dateTime={request.expiresAt}>{formatRequestDeadline(request.expiresAt)}</time></span>}
-                  <span>
-                    <GraduationCap size={14} />
-                    {request.universityName}
-                  </span>
-
-                  <span>
-                    {request.departmentName}
-                  </span>
-
-                  <span>
-                    {request.classLevel}. Sınıf
-                  </span>
-                </div>
-
-                <div className="student-request-card__details">
-                  <div>
-                    <span>
-                      <FileText size={15} />
-                      İçerik türü
-                    </span>
-
-                    <strong>
-                      {getContentTypeLabel(
-                        request.contentType
-                      )}
-                    </strong>
-                  </div>
-
-                  <div>
-                    <span>
-                      <ListChecks size={15} />
-                      Soru sayısı
-                    </span>
-
-                    <strong>
-                      {request.questionCount
-                        ? `${request.questionCount} soru`
-                        : "—"}
-                    </strong>
-                  </div>
-
-                  <div>
-                    <span>
-                      <CalendarDays size={15} />
-                      Yayın tarihi
-                    </span>
-
-                    <strong>
-                      {formatDate(
-                        request.createdAt
-                      )}
-                    </strong>
-                  </div>
-                </div>
-
-                {request.additionalNotes && (
-                  <div className="student-request-card__note">
-                    <div className="student-request-card__note-icon">
-                      <MessageSquareText
-                        size={17}
-                      />
-                    </div>
-
-                    <div>
-                      <span>
-                        Ek açıklama
-                      </span>
-
-                      <p>
-                        {
-                          request.additionalNotes
-                        }
-                      </p>
-                    </div>
-                  </div>
-                )}
 
                 <StudentRequestProgressPanel
                   key={`${request.id}:${requestedId ?? "list"}`}
@@ -882,25 +773,6 @@ export default function StudentNoteRequestsPage({
       )}
     </div>
   );
-}
-
-function getContentTypeLabel(
-  contentType:
-    StudentNoteRequest["contentType"]
-) {
-  switch (contentType) {
-    case "NoteOnly":
-      return "Yalnızca ders notu";
-
-    case "DetailedSummary":
-      return "Detaylı özet";
-
-    case "StudyQuestions":
-      return "Çalışma soruları";
-
-    default:
-      return "Eski talep";
-  }
 }
 
 function formatDate(

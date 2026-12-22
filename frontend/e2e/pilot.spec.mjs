@@ -305,7 +305,7 @@ test('E2: başka talebe geçince önceki dosya aktarılmaz', async ({ page }) =>
   await expect(page.locator('.marketplace-upload-modal input[type=text]')).toHaveValue('Lineer Cebir - İntegral Teknikleri');
 });
 
-test('C1/G2: süre metinleri 14 gün, 7 gün ve 72 saat; 49. saatte spotlight sürer', async ({ page }) => {
+test('C1/G2: süre metinleri 14 gün, 7 gün ve 3 gün; 49. saatte spotlight sürer', async ({ page }) => {
   await setup(page, { board: route => body(route, [{
     ...requestBase, priority: 'Priority',
     createdAt: '2026-12-07T00:00:00Z',
@@ -321,7 +321,7 @@ test('C1/G2: süre metinleri 14 gün, 7 gün ve 72 saat; 49. saatte spotlight s�
   await page.goto('/student/note-requests/new');
   await expect(page.getByText('14 gün', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('7 gün', { exact: false }).first()).toBeVisible();
-  await expect(page.getByText('72 saat', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('3 gün', { exact: false }).first()).toBeVisible();
 });
 
 
@@ -634,4 +634,23 @@ test('PDF RECOVERY: çakışan eski ve yeni anahtar korunur', async ({ page }) =
     localStorage.getItem(scope),
     sessionStorage.getItem(scope),
   ], recoveryScope)).toEqual([null, null]);
+});
+
+test('7.13: migrate green and fit the priority panel at mobile widths', async ({page}) => {
+  await setup(page);
+  for (const theme of ['light', 'dark']) {
+    await page.goto('/student/note-requests/new');
+    await page.evaluate(theme => localStorage.setItem('notmark_student_appearance_v1',
+      JSON.stringify({theme, accent: 'green', motion: 'off'})), theme);
+    await page.goto('/student/note-requests/new');
+    await expect(page.locator('.student-app-shell')).toHaveAttribute('data-accent','pink');
+    const panel = page.locator('.request-priority-choices');
+    await expect(panel.getByRole('radiogroup', {name:'Talep Önceliği'})).toBeVisible();
+    for (const width of [320,375,390]) {
+      await page.setViewportSize({width,height:844});
+      const fits = await panel.locator('p').evaluate(el =>
+        el.scrollWidth <= el.clientWidth + 1 && el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1);
+      expect(fits).toBe(true);
+    }
+  }
 });

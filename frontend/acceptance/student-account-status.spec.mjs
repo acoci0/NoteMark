@@ -206,7 +206,7 @@ test('AS-14: Accessibility', async ({ page }) => {
 });
 
 for (const theme of ['light', 'dark']) {
-  for (const accent of ['blue', 'green', 'purple', 'yellow']) {
+  for (const accent of ['blue', 'pink', 'purple', 'yellow']) {
     for (const width of [320, 375, 390, 414, 1440]) {
       test(`AS-10/11: ${theme}/${accent}/${width}`,
         async ({ page }) => {

@@ -63,8 +63,8 @@ const accents: {
     label: "Mavi",
   },
   {
-    value: "green",
-    label: "Yeşil",
+    value: "pink",
+    label: "Gül pembesi",
   },
 ];
 

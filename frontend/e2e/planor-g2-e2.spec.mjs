@@ -78,8 +78,13 @@ for (const timezoneId of ['Europe/Istanbul', 'UTC', 'America/New_York']) {
       await page.getByRole('link', { name: 'Talebi görüntüle' }).click();
       await expect(page.getByRole('heading', { name: 'Talep Detayı' })).toBeVisible();
       await expect(deadline).toBeVisible();
+      const academic = page.locator('.marketplace-listing__academic');
+      await expect(academic).toHaveText('Test Üniversitesi · Matematik · 2. sınıf');
+      await expect(page.locator('.marketplace-listing__header .notmark-request-state')).toHaveText('Aktif');
       await page.goto('/student/marketplace');
       await expect(deadline).toBeVisible();
+      await expect(academic).toHaveText('Test Üniversitesi · Matematik · 2. sınıf');
+      await expect(page.locator('.marketplace-listing__header .request-priority-badge')).toHaveText('Normal');
     });
   });
 }
