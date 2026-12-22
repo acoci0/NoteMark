@@ -17,7 +17,7 @@
     0 0 20px rgba(var(--panel-rgb), var(--notmark-box-hover-glow-alpha)),
     0 14px 34px rgba(7,14,25,.13);
 }
-#root :is(.student-app-shell, .admin-app-shell)[data-theme] main :is(
+#root :is(.student-app-shell, .admin-app-shell)[data-theme] main:is(.student-app-content, .main-area) :is(
   .student-profile-stat-card, .student-profile-section, .student-verification-form,
   .student-verification-card, .marketplace-card, .marketplace-empty,
   .student-request-card, .student-requests-empty, .note-submissions-empty,
@@ -28,7 +28,10 @@
   .admin-settings-panel, .admin-note-section, .audit-log-detail-panel
 ) {
   border: 1px solid var(--panel-edge) !important;
-  box-shadow: var(--panel-stripe, inset 0 0 transparent), var(--panel-shadow) !important;
+  box-shadow: var(--panel-shadow) !important;
+  &.request-price-summary {
+    box-shadow: inset 3px 0 0 var(--student-accent), var(--panel-shadow) !important;
+  }
   transition: var(--panel-transition, border-color .3s ease, box-shadow .3s ease, background-color .3s ease) !important;
 
   @media (hover: hover) and (pointer: fine) {
@@ -43,7 +46,7 @@
 
 }
 [data-motion="off"] { --panel-transition: none; }
-.request-price-summary { --panel-stripe: inset 3px 0 0 var(--student-accent); }
+
 
 #root :is(.student-app-shell, .admin-app-shell)[data-theme] :is(
   header .section-kicker, .page-heading .section-kicker, .student-earnings-heading > div:first-child > span,

@@ -42295,7 +42295,7 @@ button:focus-visible {
 /* L3: Dark theme text input contrast */
 #root .student-app-shell[data-theme="dark"]
 .note-request-page .note-request-panel
-.note-request-field :is(input[type="text"], select):enabled {
+.note-request-field :is(input[type="text"], select, textarea):enabled {
   border-color: var(--student-text) !important;
 }
 

@@ -61,7 +61,7 @@
 }
 #root .note-request-form .request-panel-description {
   font-family: Arial, sans-serif;
-  font-size: clamp(.75rem, 3.5vw, .84rem);
+  font-size: clamp(.625rem, 3vw, .84rem);
   font-weight: 400;
   letter-spacing: -.02em;
   line-height: 1.5;

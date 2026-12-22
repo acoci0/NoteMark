@@ -640,11 +640,14 @@ test('PDF RECOVERY: çakışan eski ve yeni anahtar korunur', async ({ page }) =
 
 test('7.13: migrate green and fit the priority panel at mobile widths', async ({page}) => {
   await setup(page);
+  await page.addInitScript(() => {
+    const theme = new URLSearchParams(location.search).get('theme');
+    localStorage.setItem('notmark_student_appearance_v1',
+      JSON.stringify({theme, accent: 'green', motion: 'off'}));
+  });
   for (const theme of ['light', 'dark']) {
-    await page.goto('/student/note-requests/new');
-    await page.evaluate(theme => localStorage.setItem('notmark_student_appearance_v1',
-      JSON.stringify({theme, accent: 'green', motion: 'off'})), theme);
-    await page.goto('/student/note-requests/new');
+    await page.goto('/student/note-requests/new?theme=' + theme);
+    await expect(page.locator('.student-app-shell')).toHaveAttribute('data-theme',theme);
     await expect(page.locator('.student-app-shell')).toHaveAttribute('data-accent','pink');
     const panel = page.locator('.request-priority-choices');
     await expect(panel.getByRole('radiogroup', {name:'Talep Önceliği'})).toBeVisible();
@@ -776,7 +779,9 @@ test('7.15: yönetici çerçevesi turuncu kalır', async ({page}) => {
       id:'33333333-3333-4333-8333-333333333333',email:'admin@example.invalid',displayName:'QA Admin',role:'Admin'}));
     localStorage.setItem('notmark_student_appearance_v1',JSON.stringify({theme:'light',accent:'blue'}));
   });
-  await page.route(url => url.pathname.startsWith('/api/'), route => body(route, []));
+  await page.route(url => url.pathname.startsWith('/api/'), route => body(route,
+    new URL(route.request().url()).pathname.endsWith('/admin/notifications')
+      ? { totalActionItems:0, items:[] } : []));
   await page.goto('/settings');
   await expect(page.locator('.admin-settings-panel').first()).toHaveCSS('border-top-color', /255, 107, 11/);
 });
