@@ -18,6 +18,8 @@ import {
 
 import {
   Link,
+  useLocation,
+  useNavigationType,
   useSearchParams,
 } from "react-router-dom";
 
@@ -64,6 +66,8 @@ export default function StudentNoteRequestsPage({
   ] = useState("");
 
   const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const navigationType = useNavigationType();
   const requestedId = searchParams.get("talep");
   const [progressById, setProgressById] = useState<Record<string, StudentRequestProgress>>({});
   const [progressFailed, setProgressFailed] = useState(false);
@@ -490,6 +494,15 @@ export default function StudentNoteRequestsPage({
     return expiredAt ? { ...request, expiredAt, lifecycleStatus: "Closed" as const } : request;
   }).filter((request) => view !== "paused" || !!requestedId || request.lifecycleStatus === "Paused");
 
+  const detail = requestedId ? visibleRequests.find(item => item.id === requestedId) : undefined;
+  // History restores the link state on reload and back/forward navigation.
+  const justCreated = navigationType === "PUSH" && location.state?.createdRequestId === requestedId;
+  const detailDescription = detail?.expiredAt
+    ? "Talebinizin yayın süresi sona erdi."
+    : justCreated && detail?.lifecycleStatus === "Active"
+      ? "Yeni talep kartınız oluşturuldu."
+      : "Talebinizin detaylarını inceleyin.";
+
   return (
     <div className="student-requests-page" data-view={view}>
       <header className="student-requests-header" data-detail={!!requestedId}>
@@ -511,7 +524,7 @@ export default function StudentNoteRequestsPage({
           </div>
 
           {requestedId ? (
-            visibleRequests.length > 0 && <p>Yeni talep kartınız oluşturuldu.</p>
+            detail && <p>{detailDescription}</p>
           ) : (
             <p>{view === "paused"
               ? "Beklemeye aldığınız talepleri yeniden etkinleştirin veya kaldırın."

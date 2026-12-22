@@ -234,6 +234,10 @@ test('A1: geciken talepte tekrar Enter/çift tıklama ikinci istek oluşturmaz',
   await expect(page.getByRole('button', { name: 'Yeni talep aç' })).toBeVisible();
   await page.getByRole('link', { name: 'Talebi görüntüle' }).click();
   await expect(page.getByRole('heading', { name: 'Talep Detayı' })).toBeVisible();
+  const description = page.locator('.student-requests-header p');
+  await expect(description).toHaveText('Yeni talep kartınız oluşturuldu.');
+  await page.reload();
+  await expect(description).toHaveText('Talebinizin detaylarını inceleyin.');
 
 });
 
@@ -767,7 +771,7 @@ for (const [theme, accent] of [['light','blue'], ['dark','yellow'], ['dark','pur
     await expect(page.locator('.student-request-card')).toHaveCount(1);
     await expect(page.locator('.student-request-count')).toHaveCount(0);
     await expect(page.getByText('Tüm taleplerime dön')).toHaveCount(0);
-    await expect(page.locator('.student-requests-header p')).toHaveText('Yeni talep kartınız oluşturuldu.');
+    await expect(page.locator('.student-requests-header p')).toHaveText('Talebinizin detaylarını inceleyin.');
     await expect(page.locator('.student-requests-header p')).toHaveCSS('font-size',size);
   });
 }
@@ -802,4 +806,24 @@ test('7.15: öncelikli kart ve vurgu panoya birlikte girip çıkar', async ({ pa
     await expect(card).toHaveCount(visible ? 1 : 0);
     if (visible) await expect(card).toHaveClass(/marketplace-card--spotlight/);
   }
+});
+
+
+test('7.15: talep detayında süre sonu hem kayıttan hem ilerleme bilgisinden okunur', async ({page}) => {
+  await setup(page);
+  const expiredAt = '2026-12-01T21:00:00Z';
+  await page.route(url => url.pathname.endsWith('/student/note-requests/' + created.id),
+    route => body(route, {...created, lifecycleStatus: 'Closed', expiredAt}));
+  const url = '/student/note-requests?talep=' + created.id;
+  await page.goto(url);
+  const description = page.locator('.student-requests-header p');
+  await expect(description).toHaveText('Talebinizin yayın süresi sona erdi.');
+  await page.route(url => url.pathname.endsWith('/student/note-requests/' + created.id),
+    route => body(route, created));
+  await page.reload();
+  await expect(description).toHaveText('Talebinizin detaylarını inceleyin.');
+  await page.route(url => url.pathname.endsWith('/student/note-requests/progress'),
+    route => body(route, [{ id: created.id, courseName: created.courseName, topic: created.topic, lifecycleStatus: 'Closed', expiredAt, uploadedAt: null, readyAt: null, stage: 'Waiting' }]));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(description).toHaveText('Talebinizin yayın süresi sona erdi.');
 });
