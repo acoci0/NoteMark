@@ -658,10 +658,14 @@ test('7.13: migrate green and fit the priority panel at mobile widths', async ({
 for (const theme of ['light', 'dark']) {
   test(`7.14: theme picker and request headings (${theme})`, async ({page}) => {
     await setup(page);
+    // Seed before React mounts, then preserve the user's selection across navigations.
+    await page.addInitScript(theme => {
+      const key = 'notmark_student_appearance_v1';
+      if (!localStorage.getItem(key)) {
+        localStorage.setItem(key, JSON.stringify({theme, accent:'pink', motion:'off'}));
+      }
+    }, theme);
     await page.goto('/student/settings');
-    await page.evaluate(theme => localStorage.setItem('notmark_student_appearance_v1',
-      JSON.stringify({theme, accent:'pink', motion:'off'})), theme);
-    await page.reload();
     const shell = page.locator('.student-app-shell');
     await expect(shell).toHaveAttribute('data-theme',theme);
     const buttons = page.locator('.student-accent-option');
