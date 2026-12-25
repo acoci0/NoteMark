@@ -212,7 +212,7 @@ test('E2: başka hesaba geçince önceki File bellekte kalmaz', async ({ page })
   await expect(page.locator('.marketplace-upload-modal input[type=file]')).toHaveValue('');
 });
 
-test('A1: geciken talepte tekrar Enter/çift tıklama ikinci istek oluşturmaz', async ({ page }) => {
+test('A1: geciken talepte tekrarlanan DOM tıklaması ikinci istek oluşturmaz', async ({ page }) => {
   let calls = 0;
   await setup(page, { create: async route => {
     calls++;
